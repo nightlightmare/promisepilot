@@ -1,0 +1,29 @@
+/**
+ * Parses a `Retry-After` header value into milliseconds from `now`:
+ * delay-seconds (`"120"`) or an HTTP-date (never negative). Anything else gives `undefined`.
+ */
+export function parseRetryAfter(value: string | null | undefined, now: number): number | undefined {
+  const v = value?.trim()
+  if (!v) return undefined
+  if (/^\d+$/.test(v)) return +v * 1000
+  // Require letters so bare numbers like "1.5" aren't read as dates.
+  const at = /[a-z]/i.test(v) ? Date.parse(v) : NaN
+  return at === at ? Math.max(0, at - now) : undefined
+}
+
+/**
+ * Reads `Retry-After` from a thrown `Response`, or from an error with a `response`
+ * (ky, axios, ...). Headers may be a `Headers` instance or a plain lower-case map.
+ */
+export function readRetryAfter(err: unknown, now: number): number | undefined {
+  const e = err as { headers?: unknown; response?: { headers?: unknown } } | null | undefined
+  const headers = (e?.headers ?? e?.response?.headers) as
+    | { get?: (name: string) => string | null; 'retry-after'?: string }
+    | null
+    | undefined
+  if (!headers || typeof headers != 'object') return undefined
+  return parseRetryAfter(
+    typeof headers.get == 'function' ? headers.get('retry-after') : headers['retry-after'],
+    now,
+  )
+}

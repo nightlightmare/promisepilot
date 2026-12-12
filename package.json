@@ -47,14 +47,14 @@
         "default": "./dist/index.cjs"
       }
     },
-    "./example": {
+    "./retry": {
       "import": {
-        "types": "./dist/example/index.d.ts",
-        "default": "./dist/example/index.js"
+        "types": "./dist/retry.d.ts",
+        "default": "./dist/retry.js"
       },
       "require": {
-        "types": "./dist/example/index.d.cts",
-        "default": "./dist/example/index.cjs"
+        "types": "./dist/retry.d.cts",
+        "default": "./dist/retry.cjs"
       }
     },
     "./package.json": "./package.json"
@@ -94,14 +94,23 @@
   },
   "size-limit": [
     {
-      "name": ".",
+      "name": ". (whole package)",
       "path": "dist/index.js",
-      "limit": "1 kB"
+      "gzip": true,
+      "limit": "3.5 kB"
     },
     {
-      "name": "./example",
-      "path": "dist/example/index.js",
-      "limit": "1 kB"
+      "name": "./retry: retry()",
+      "path": "dist/retry.js",
+      "import": "{ retry }",
+      "gzip": true,
+      "limit": "1.2 kB"
+    },
+    {
+      "name": "./retry (whole subpath)",
+      "path": "dist/retry.js",
+      "gzip": true,
+      "limit": "1.7 kB"
     }
   ],
   "engines": {

@@ -1,1 +1,13 @@
-export { clamp } from './example/index'
+export { defaultClock, type Clock } from './core/clock'
+export { AbortError, QueueClearedError, RetryError, StopRetry, TimeoutError } from './core/errors'
+export { anySignal } from './core/signals'
+export { sleep } from './core/sleep'
+export { withTimeout } from './timeout'
+export {
+  retry,
+  retryable,
+  retryOn,
+  type AttemptContext,
+  type Jitter,
+  type RetryOptions,
+} from './retry/index'

@@ -1,3 +1,8 @@
+## Language
+
+Write everything in this repository in English: code, comments, docs, README, commit messages, PR titles and descriptions, issues, changesets.
+The only place to use Russian is replies to the user in the interactive Claude Code terminal session.
+
 ## Agent skills
 
 ### Issue tracker

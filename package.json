@@ -1,16 +1,32 @@
 {
-  "name": "PACKAGE_NAME",
+  "name": "promisepilot",
   "version": "0.0.0",
   "private": true,
-  "description": "PACKAGE_DESCRIPTION",
-  "keywords": [],
-  "homepage": "https://github.com/nightlightmare/PACKAGE_NAME#readme",
-  "bugs": "https://github.com/nightlightmare/PACKAGE_NAME/issues",
+  "description": "Retry with backoff, rate limiter, concurrency queue, async debounce/throttle, timeouts. AbortSignal-first, zero deps, TS.",
+  "keywords": [
+    "abort",
+    "abortsignal",
+    "async",
+    "backoff",
+    "concurrency",
+    "debounce",
+    "exponential-backoff",
+    "p-limit",
+    "p-retry",
+    "promise",
+    "queue",
+    "rate-limit",
+    "retry",
+    "throttle",
+    "timeout"
+  ],
+  "homepage": "https://github.com/nightlightmare/promisepilot#readme",
+  "bugs": "https://github.com/nightlightmare/promisepilot/issues",
   "license": "MIT",
   "author": "nightlightmare",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/nightlightmare/PACKAGE_NAME.git"
+    "url": "git+https://github.com/nightlightmare/promisepilot.git"
   },
   "files": [
     "dist"

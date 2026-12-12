@@ -1,6 +1,5 @@
 import { defaultClock, type Clock } from '../core/clock'
-import { RetryError, StopRetry, TimeoutError, toAbortError } from '../core/errors'
-import { onAbort, throwIfAborted } from '../core/signals'
+import { RetryError, StopRetry } from '../core/errors'
 import { sleep } from '../core/sleep'
 import { guard } from '../timeout'
 import { backoff, type Jitter } from './backoff'
@@ -47,7 +46,7 @@ export interface RetryOptions {
  * `StopRetry` as is, with `AbortError` when `signal` aborts, and with `TimeoutError` when
  * `totalTimeout` passes. `fn` gets a signal that aborts on any of those and on `attemptTimeout`.
  */
-export async function retry<T>(
+export function retry<T>(
   fn: (ctx: AttemptContext & { signal: AbortSignal }) => Promise<T>,
   opts: RetryOptions = {},
 ): Promise<T> {
@@ -67,18 +66,10 @@ export async function retry<T>(
   } = opts
   const retryAfter = opts.retryAfter ?? ((err: unknown) => readRetryAfter(err, clock.now()))
   const start = clock.now()
-  // One controller for the whole run: aborted by `signal` or `totalTimeout`.
-  const run = new AbortController()
-  const stop = (reason: unknown) => run.abort(reason)
-  if (signal?.aborted) stop(toAbortError(signal))
-  const off = onAbort(signal, () => stop(toAbortError(signal!)))
-  const timer =
-    totalTimeout === undefined
-      ? undefined
-      : clock.setTimeout(() => stop(new TimeoutError('totalTimeout exceeded')), totalTimeout)
-  const attempts: { error: unknown; at: number }[] = []
-  let delay = minDelay
-  try {
+  // The whole run is guarded by `signal` and `totalTimeout`; `run` aborts with either.
+  const loop = async (run: AbortSignal): Promise<T> => {
+    const attempts: { error: unknown; at: number }[] = []
+    let delay = minDelay
     for (let attempt = 1; ; attempt++) {
       const ctx = (): AttemptContext => ({
         attempt,
@@ -90,20 +81,19 @@ export async function retry<T>(
         return await guard(
           (s) => fn({ ...ctx(), signal: s }),
           attemptTimeout,
-          run.signal,
+          run,
           clock,
           'attemptTimeout exceeded',
         )
       } catch (error) {
-        throwIfAborted(run.signal)
-        if (error instanceof StopRetry) throw error
+        if (run.aborted || error instanceof StopRetry) throw error
         attempts.push({ error, at: clock.now() })
         const c = ctx()
         if (
           c.retriesLeft < 1 ||
           (shouldRetry &&
             // oxlint-disable-next-line no-await-in-loop -- attempts are sequential
-            !(await guard(async () => shouldRetry(error, c), undefined, run.signal, clock)))
+            !(await guard(async () => shouldRetry(error, c), undefined, run, clock)))
         ) {
           throw new RetryError(attempts)
         }
@@ -114,13 +104,11 @@ export async function retry<T>(
             : Math.min(maxDelay, Math.max(0, hinted))
         onRetry?.(error, { ...c, delay })
         // oxlint-disable-next-line no-await-in-loop -- attempts are sequential
-        await sleep(delay, { signal: run.signal, clock })
+        await sleep(delay, { signal: run, clock })
       }
     }
-  } finally {
-    off()
-    clock.clearTimeout(timer)
   }
+  return guard(loop, totalTimeout, signal, clock, 'totalTimeout exceeded')
 }
 
 /** Wraps `fn` so that every call is retried with `opts`. The signature is kept. */

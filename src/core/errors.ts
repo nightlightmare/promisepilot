@@ -1,7 +1,7 @@
 /** Rejection reason for any operation cancelled through an `AbortSignal`. `cause` holds `signal.reason`. */
 export class AbortError extends Error {
   override name = 'AbortError'
-  constructor(message = 'The operation was aborted', options?: ErrorOptions) {
+  constructor(message = 'Aborted', options?: ErrorOptions) {
     super(message, options)
   }
 }
@@ -9,7 +9,7 @@ export class AbortError extends Error {
 /** Rejection reason when a time limit (`withTimeout`, `attemptTimeout`, `totalTimeout`) runs out. */
 export class TimeoutError extends Error {
   override name = 'TimeoutError'
-  constructor(message = 'The operation timed out', options?: ErrorOptions) {
+  constructor(message = 'Timed out', options?: ErrorOptions) {
     super(message, options)
   }
 }
@@ -19,9 +19,7 @@ export class RetryError extends Error {
   override name = 'RetryError'
   attempts: { error: unknown; at: number }[]
   constructor(attempts: { error: unknown; at: number }[]) {
-    super(`Failed after ${attempts.length} attempt(s)`, {
-      cause: attempts[attempts.length - 1]?.error,
-    })
+    super(`Retry failed (${attempts.length} attempts)`, { cause: attempts.at(-1)?.error })
     this.attempts = attempts
   }
 }

@@ -1,6 +1,6 @@
 # 4. Subpaths and how the size budget is measured in v0.1
 
-- Status: accepted
+- Status: accepted; the size budgets are superseded by ADR 8
 - Date: 2026-12-12
 
 ## Context

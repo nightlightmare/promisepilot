@@ -4,6 +4,7 @@ export default defineConfig({
   entry: {
     index: 'src/index.ts',
     retry: 'src/retry/index.ts',
+    limiter: 'src/limiter/index.ts',
   },
   format: ['esm', 'cjs'],
   dts: true,

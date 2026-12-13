@@ -11,3 +11,10 @@ export {
   type Jitter,
   type RetryOptions,
 } from './retry/index'
+export {
+  createLimiter,
+  mapLimit,
+  type Limiter,
+  type LimiterOptions,
+  type RunOptions,
+} from './limiter/index'

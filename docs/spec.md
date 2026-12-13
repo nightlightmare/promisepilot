@@ -78,12 +78,13 @@ const retryOn: {
 // ---------- Limiter ----------
 interface LimiterOptions {
   concurrency?: number;                         // default Infinity
-  rate?: { limit: number; interval: number };   // e.g. 10 requests per 1000 ms, sliding window
+  rate?: { limit: number; interval: number }    // e.g. 10 requests per 1000 ms, sliding window
+       | RateStrategy;                          // or tokenBucket(...) (stage 2, §10)
   autoStart?: boolean;                          // default true
   clock?: Clock;
 }
 interface Limiter {
-  run<T>(fn: (signal: AbortSignal) => Promise<T>, opts?: { priority?: number; signal?: AbortSignal; key?: string }): Promise<T>; // `key` is reserved and ignored; removed with the token bucket (§10)
+  run<T>(fn: (signal: AbortSignal) => Promise<T>, opts?: { priority?: number; signal?: AbortSignal }): Promise<T>;
   wrap<A extends unknown[], T>(fn: (...args: A) => Promise<T>, opts?: { priority?: number }): (...args: A) => Promise<T>;
   pause(): void;
   resume(): void;
@@ -95,6 +96,10 @@ interface Limiter {
   setConcurrency(n: number): void;
 }
 function createLimiter(opts?: LimiterOptions): Limiter;
+
+// Token-bucket rate strategy (stage 2): a spec, every limiter gets its own bucket
+function tokenBucket(opts: { capacity: number; refillPerSec: number; initial?: number /* default capacity */ }): RateStrategy;
+type RateStrategy = (now: number) => (now: number) => number; // internal shape (ADR 20); build it with tokenBucket
 
 // Parallel map with a limit
 function mapLimit<I, O>(items: Iterable<I> | AsyncIterable<I>, limit: number,
@@ -193,7 +198,8 @@ promisepilot/
 │  │  └─ retry.ts
 │  ├─ limiter/
 │  │  ├─ heap.ts           # priority queue (binary heap, stable by insertion order)
-│  │  ├─ window.ts         # sliding window for rate limit (ring buffer of timestamps)
+│  │  ├─ window.ts         # RateStrategy type; sliding window for rate limit (ring buffer of timestamps)
+│  │  ├─ token-bucket.ts   # tokenBucket rate strategy (stage 2)
 │  │  ├─ limiter.ts
 │  │  └─ map-limit.ts
 │  ├─ timing/
@@ -215,11 +221,11 @@ promisepilot/
 
 - **Listener management.** Every `abort` subscription returns a `dispose`, which is called in `finally`. This is the main difference from many alternatives, where listeners pile up on a long-lived signal.
 - **`AbortSignal.any`** is used when available (Node 20.3+, modern browsers). Otherwise a custom implementation with proper cleanup is used. All supported Node versions (20+) have it, so the fallback is needed for older browsers (before Chrome 116, Safari 17.4, Firefox 124).
-- **Rate limit** is implemented as a sliding window over timestamps, not a token bucket. This keeps the behavior predictable and matches how APIs describe their limits ("no more than N per interval"). A token bucket arrives in stage 2 as an opt-in rate strategy (`tokenBucket`, §10, planned).
+- **Rate limit** is implemented as a sliding window over timestamps, not a token bucket. This keeps the behavior predictable and matches how APIs describe their limits ("no more than N per interval"). Since stage 2 a token bucket is available as an opt-in rate strategy (`rate: tokenBucket(...)`, §10); both implement one small internal `RateStrategy` interface, and every limiter creates its own rate state from the spec it is given.
 - **Priorities** are implemented with a binary heap; FIFO order is kept for equal priority (an insertion counter as the secondary key).
 - **Clock injection** allows testing without global fake timers and gives users the same tool.
 - **No Node APIs:** works in the browser, Deno, Bun, Workers.
-- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.2 kB, `createBreaker` ≤ 0.8 kB, `batch` ≤ 0.85 kB (stage-2 budgets: §10). A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
+- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.2 kB (≤ 1.5 kB with `tokenBucket`), `createBreaker` ≤ 0.8 kB, `batch` ≤ 0.85 kB (stage-2 budgets: §10). A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
 
 ## 6. Test plan
 
@@ -243,7 +249,8 @@ promisepilot/
   - `pause`/`resume`; `clear` rejects waiting tasks but does not touch running ones;
   - `setConcurrency` on the fly;
   - `onIdle` and `onEmpty`;
-  - aborting a queued task removes it from the queue, and no slot is lost.
+  - aborting a queued task removes it from the queue, and no slot is lost;
+  - token bucket: a full bucket bursts `capacity` starts, then one start per `1000 / refillPerSec` ms at the exact moment a token is available; refill starts at limiter creation with `initial` tokens; every limiter gets its own bucket from one spec; only real starts take tokens.
 - **debounce/throttle/latest/dedupe:**
   - only the last call is executed;
   - `share` and `reject` modes for superseded calls;
@@ -254,6 +261,7 @@ promisepilot/
 ### 6.2 Property-based (fast-check)
 
 - Random task schedules (durations, priorities, abort moments) are generated for the limiter. Invariants: concurrency and rate are never violated, every task settles with exactly one outcome, `size + pending` converges to 0.
+- Token bucket: with random capacities, (fractional) refill rates, `initial` and arrival times, any window of length `t` holds at most `capacity + refillPerSec·t` starts; after any history and any idle time, at most `capacity` tasks start at once.
 - For `latest`, with random sequences of calls and response times, the final value always corresponds to the last call.
 
 ### 6.3 Leaks and reliability
@@ -320,7 +328,7 @@ const results = await Promise.all(urls.map((url) =>
 ));
 ```
 
-Priorities, pause/resume, `onIdle()`, and cancelling a queued task frees its place immediately.
+Priorities, pause/resume, `onIdle()`, and cancelling a queued task frees its place immediately. For bursts, use a token bucket instead: `rate: tokenBucket({ capacity: 10, refillPerSec: 2 })`.
 
 ## Async debounce that understands promises
 
@@ -509,7 +517,7 @@ function batch<K, V>(
 - Abort: a caller aborted before dispatch is removed from the pending batch; after dispatch it rejects at once, and the batch's signal aborts only when every caller of that batch has aborted.
 - Budget: `batch()` ≤ 0.85 kB (0.6 kB in #14; raised in ADR 19). Details the issue left open are in ADR 18: the window starts with the first call, `maxSize` counts distinct keys, an already aborted signal rejects without joining a batch, and the batch's signal aborts with the last caller's `AbortError`.
 
-#### Token bucket rate strategy (#15, planned)
+#### Token bucket rate strategy (#15, implemented)
 
 ```ts
 // promisepilot/limiter
@@ -524,7 +532,7 @@ createLimiter({ concurrency: 4, rate: tokenBucket({ capacity: 10, refillPerSec: 
 - A small internal `RateStrategy` interface that the sliding window also implements, without growing `createLimiter()` beyond 1.2 kB (if impossible, an ADR with the smallest honest limit).
 - The reserved, ignored `key` option of `limiter.run` (§4) is removed (unreleased API); per-key limits come with `createKeyedLimiter`.
 - Property: in any window of length `t`, starts ≤ `capacity + refillPerSec·t`; idle refill never exceeds capacity.
-- Budget: `tokenBucket` adds ≤ 0.3 kB to a typical `createLimiter` import.
+- Budget: `tokenBucket` adds ≤ 0.3 kB to a typical `createLimiter` import (110 B at release; `createLimiter` + `tokenBucket` ≤ 1.5 kB, ADR 21). Details the issue left open are in ADR 20: `RateStrategy` is `(now) => take` with an internal shape, refill starts at limiter creation, only real starts take tokens, and the bucket is kept in GCRA form so a waiting task's timer lands exactly on the moment its token is available.
 
 #### Per-key limiter (#16, planned; depends on the token bucket)
 

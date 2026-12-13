@@ -26,6 +26,12 @@
 - **Start**: the moment a task's function is called. The rate limit counts starts.
 - **Sliding window**: the rate-limit rule "at most `limit` starts in any `interval` ms", checked
   against the last `limit` start times kept in a ring buffer.
+- **Rate strategy**: a rate-limit spec passed as `rate` (`RateStrategy`, made by `tokenBucket`;
+  `{ limit, interval }` becomes the sliding-window one). It holds no state: every limiter creates
+  its own **rate state** from it when it is created, so one spec can serve many limiters.
+- **Token bucket**: the rate strategy made by `tokenBucket`. Every start takes one **token**;
+  tokens **refill** continuously at `refillPerSec` (fractions count) up to `capacity`, which is
+  the largest burst. A waiting task starts the moment the next whole token is available.
 - **Shared signal**: one `AbortSignal` passed to many `run` calls. A limiter adds a single
   `abort` listener per shared signal, not one per task, and removes it when no task using it is
   queued or running.

@@ -1,3 +1,5 @@
 export { createLimiter, type Limiter, type LimiterOptions, type RunOptions } from './limiter'
+export { tokenBucket, type TokenBucketOptions } from './token-bucket'
+export type { RateStrategy } from './window'
 export { mapLimit } from './map-limit'
 export { AbortError, QueueClearedError } from '../core/errors'

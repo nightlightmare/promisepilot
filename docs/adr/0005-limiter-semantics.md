@@ -39,6 +39,7 @@ in detail.
 - **`onEmpty`** resolves when `size === 0`; **`onIdle`** when `size === 0 && pending === 0`. Both
   resolve at once if that already holds. A paused limiter with queued tasks is not idle.
 - **`key`** in `run` options is accepted but ignored; it is reserved for per-key limits (§10).
+  Removed by the 2026-12-14 amendment below.
 - **Validation**: `concurrency` (options and `setConcurrency`) must be an integer ≥ 1 or
   `Infinity`; `rate.limit` an integer ≥ 1; `rate.interval` a finite number > 0. Anything else
   throws `RangeError`. Lowering `concurrency` never stops running tasks.
@@ -59,3 +60,11 @@ counting the work that is actually in flight.
   its tasks in insertion order and removes the listener.
 - **Aborting a running task** is kept as decided above: the `run()` promise rejects at once, the slot
   stays taken until `fn` settles (maintainer decision).
+
+## Amendment (2026-12-14)
+
+- **`key` removed.** The reserved, ignored `key` option of `run` is gone (issue #15). It was never
+  released, so no user breaks. Per-key limits come with `createKeyedLimiter` (§10, #16), where every
+  key gets its own limiter.
+- **Rate strategies.** `rate` also accepts a `RateStrategy` (ADR 20); `{ limit, interval }` keeps
+  the sliding window and every rule above.

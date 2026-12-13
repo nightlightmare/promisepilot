@@ -15,7 +15,7 @@ npm install promisepilot
 Works in Node 20+, Bun, Deno, browsers and Workers. ESM and CommonJS, fully typed.
 
 > **Status:** pre-1.0; see the [changelog](./CHANGELOG.md) for release history. The package ships the core primitives, retry, the limiter (concurrency, rate
-> limit, priorities) with `mapLimit`, the timing helpers (`debounceAsync`, `throttleAsync`,
+> limit with a sliding window or a token bucket, priorities) with `mapLimit`, the timing helpers (`debounceAsync`, `throttleAsync`,
 > `latest`, `dedupe`), a circuit breaker (`createBreaker`), DataLoader-like batching (`batch`)
 > and a manual clock for tests (`promisepilot/testing`).
 
@@ -69,9 +69,27 @@ const results = await Promise.all(
 )
 ```
 
-At most 4 requests run at once and at most 10 start in any 1-second window (a sliding window, not a
-token bucket). Priorities, pause/resume, `onIdle()`, and cancelling a queued task frees its place
+At most 4 requests run at once and at most 10 start in any 1-second window (a sliding window).
+Priorities, pause/resume, `onIdle()`, and cancelling a queued task frees its place
 immediately.
+
+### Token bucket
+
+When an API allows bursts and then a steady rate, use a token bucket instead:
+
+```ts
+import { createLimiter, tokenBucket } from 'promisepilot'
+
+// Up to 10 requests at once after a quiet period, then 2 per second on average.
+const limiter = createLimiter({
+  concurrency: 4,
+  rate: tokenBucket({ capacity: 10, refillPerSec: 2 }),
+})
+```
+
+Every start takes one token; tokens refill continuously and never pile up above `capacity`. A
+waiting task starts at the exact moment the next token is available, with one timer and no polling.
+`tokenBucket(...)` is only a description: every limiter you pass it to gets its own bucket.
 
 Map over any iterable, sync or async, with a concurrency limit:
 
@@ -270,20 +288,20 @@ Ready-made `shouldRetry` predicates:
 
 ### `promisepilot/limiter`
 
-Exports `createLimiter`, `mapLimit`, `QueueClearedError`, `AbortError` and the `Limiter`, `LimiterOptions` and `RunOptions` types.
+Exports `createLimiter`, `tokenBucket`, `mapLimit`, `QueueClearedError`, `AbortError` and the `Limiter`, `LimiterOptions`, `RunOptions`, `RateStrategy` and `TokenBucketOptions` types.
 
 #### `createLimiter(opts?)`
 
-| Option        | Default        | Meaning                                                                       |
-| ------------- | -------------- | ----------------------------------------------------------------------------- |
-| `concurrency` | `Infinity`     | Max tasks running at once: an integer ≥ 1 or `Infinity`.                      |
-| `rate`        | none           | `{ limit, interval }`: at most `limit` starts in any sliding `interval` (ms). |
-| `autoStart`   | `true`         | `false` creates the limiter paused; call `resume()`.                          |
-| `clock`       | `defaultClock` | Time source for the rate limit, for tests.                                    |
+| Option        | Default        | Meaning                                                                                              |
+| ------------- | -------------- | ---------------------------------------------------------------------------------------------------- |
+| `concurrency` | `Infinity`     | Max tasks running at once: an integer ≥ 1 or `Infinity`.                                             |
+| `rate`        | none           | `{ limit, interval }`: at most `limit` starts in any sliding `interval` (ms); or `tokenBucket(...)`. |
+| `autoStart`   | `true`         | `false` creates the limiter paused; call `resume()`.                                                 |
+| `clock`       | `defaultClock` | Time source for the rate limit, for tests.                                                           |
 
 Invalid values throw `RangeError`. The returned limiter has:
 
-- `run(fn, { priority, signal, key }?)`: queues `fn(signal)` and settles with its result. Higher `priority` starts first (default `0`); equal priorities keep insertion order. `fn` gets `signal`, or a never-aborting one if none is given. `key` is reserved for per-key limits and ignored for now.
+- `run(fn, { priority, signal }?)`: queues `fn(signal)` and settles with its result. Higher `priority` starts first (default `0`); equal priorities keep insertion order. `fn` gets `signal`, or a never-aborting one if none is given.
 - `wrap(fn, { priority }?)`: returns a function with the same signature that goes through `run`.
 - `pause()` / `resume()`: stop and restart starting queued tasks; running tasks are not affected.
 - `clear(reason?)`: rejects every queued task with `QueueClearedError` (`cause` is `reason`); running tasks are not affected.
@@ -299,6 +317,23 @@ Cancellation through `signal`:
 Many tasks can share one `signal` cheaply: the limiter adds a single `abort` listener per signal, whatever the number of tasks using it, and removes it once none of them is queued or running.
 
 The `rate` window slides: any `interval` ms span holds at most `limit` starts. p-queue's `interval`/`intervalCap` uses fixed windows instead, which can let up to twice `intervalCap` starts through around a window boundary.
+
+#### `tokenBucket({ capacity, refillPerSec, initial? })`
+
+Returns a `RateStrategy` for `createLimiter({ rate })`: a token-bucket rate limit.
+
+| Option         | Default    | Meaning                                                                  |
+| -------------- | ---------- | ------------------------------------------------------------------------ |
+| `capacity`     | required   | Most tokens the bucket holds (integer ≥ 1): the largest burst of starts. |
+| `refillPerSec` | required   | Tokens added per second, continuously; fractions count (number > 0).     |
+| `initial`      | `capacity` | Tokens when a limiter is created (number in `[0, capacity]`).            |
+
+Invalid values throw `RangeError` from `tokenBucket()`.
+
+- Every task start takes one token. Tasks waiting for a slot, paused, cancelled or cleared take none.
+- In any span of `t` ms, at most `capacity + refillPerSec · t / 1000` tasks start.
+- The strategy is a spec, not shared state: each limiter that gets it creates its own bucket, with `initial` tokens at its creation, refilling from then on. Share one limiter to share one bucket.
+- `RateStrategy`'s call shape is internal and may change; create strategies with `tokenBucket`.
 
 #### `mapLimit(items, limit, fn, opts?)`
 

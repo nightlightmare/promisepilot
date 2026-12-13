@@ -1,14 +1,17 @@
 import { defaultClock, type Clock } from '../core/clock'
 import { QueueClearedError, toAbortError } from '../core/errors'
-import { count, fail } from './count'
+import { count } from './count'
 import { pop, push, remove, type HeapNode } from './heap'
-import { createWindow } from './window'
+import { slidingWindow, type RateStrategy } from './window'
 
 export interface LimiterOptions {
   /** Max tasks running at once: an integer ≥ 1 or `Infinity`. Default `Infinity`. */
   concurrency?: number
-  /** Sliding-window rate limit: at most `limit` task starts in any `interval` ms. */
-  rate?: { limit: number; interval: number }
+  /**
+   * Rate limit: `{ limit, interval }` allows at most `limit` task starts in any sliding `interval`
+   * ms; a `RateStrategy` such as `tokenBucket(...)` gives this limiter its own state of that strategy.
+   */
+  rate?: { limit: number; interval: number } | RateStrategy
   /** Start tasks as soon as they are queued. `false` starts paused; call `resume()`. Default `true`. */
   autoStart?: boolean
   /** Time source for the rate limit, for tests. Default `defaultClock`. */
@@ -66,12 +69,8 @@ const wake = (waiters: (() => void)[]): [] => {
 export function createLimiter(opts: LimiterOptions = {}): Limiter {
   const { rate, clock = defaultClock } = opts
   let concurrency = count(opts.concurrency ?? Infinity, 'concurrency', true)
-  const window =
-    rate &&
-    createWindow(
-      count(rate.limit, 'rate.limit'),
-      rate.interval > 0 && rate.interval < Infinity ? rate.interval : fail('rate.interval'),
-    )
+  // Every limiter gets its own rate state from the (stateless) strategy.
+  const take = rate && (typeof rate == 'function' ? rate : slidingWindow(rate))(clock.now())
   const queue: Entry[] = []
   let seq = 0
   let pending = 0
@@ -110,8 +109,8 @@ export function createLimiter(opts: LimiterOptions = {}): Limiter {
   const drain = () => {
     // oxlint-disable-next-line no-unmodified-loop-condition -- a started task may call pause()
     while (!paused && queue.length && pending < concurrency) {
-      if (window) {
-        const wait = window.wait(clock.now())
+      if (take) {
+        const wait = take(clock.now())
         if (wait > 0) {
           if (!timer) {
             timer = true
@@ -122,7 +121,6 @@ export function createLimiter(opts: LimiterOptions = {}): Limiter {
           }
           break
         }
-        window.record(clock.now())
       }
       pending++
       pop(queue)!.go()

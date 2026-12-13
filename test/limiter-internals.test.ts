@@ -1,7 +1,7 @@
 import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { pop, push, remove, type HeapNode } from '../src/limiter/heap'
-import { createWindow } from '../src/limiter/window'
+import { slidingWindow } from '../src/limiter/window'
 
 const node = (p: number, s: number): HeapNode => ({ p, s, i: -1 })
 
@@ -75,20 +75,26 @@ describe('heap', () => {
 })
 
 describe('sliding window', () => {
-  it('allows `limit` starts per interval', () => {
-    const w = createWindow(2, 100)
-    expect(w.wait(0)).toBe(0)
-    w.record(0)
-    expect(w.wait(10)).toBe(0)
-    w.record(10)
-    expect(w.wait(20)).toBe(80)
-    expect(w.wait(100)).toBe(0)
-    w.record(100)
-    expect(w.wait(100)).toBe(10)
-    expect(w.wait(110)).toBe(0)
-    w.record(110)
-    w.record(210)
-    expect(w.wait(210)).toBe(0)
+  it('allows `limit` starts per interval; a start is counted only when allowed', () => {
+    const take = slidingWindow({ limit: 2, interval: 100 })(0)
+    expect(take(0)).toBe(0)
+    expect(take(10)).toBe(0)
+    expect(take(20)).toBe(80)
+    expect(take(20)).toBe(80)
+    expect(take(100)).toBe(0)
+    expect(take(100)).toBe(10)
+    expect(take(110)).toBe(0)
+    expect(take(210)).toBe(0)
+    expect(take(210)).toBe(0)
+  })
+
+  it('is a spec: every call creates fresh state', () => {
+    const spec = slidingWindow({ limit: 1, interval: 100 })
+    const a = spec(0)
+    const b = spec(0)
+    expect(a(0)).toBe(0)
+    expect(a(0)).toBe(100)
+    expect(b(0)).toBe(0)
   })
 
   it('never lets more than `limit` starts fall into any window of `interval`', () => {
@@ -98,13 +104,12 @@ describe('sliding window', () => {
         fc.integer({ min: 1, max: 50 }),
         fc.array(fc.integer({ min: 0, max: 20 }), { maxLength: 100 }),
         (limit, interval, gaps) => {
-          const w = createWindow(limit, interval)
+          const take = slidingWindow({ limit, interval })(0)
           const starts: number[] = []
           let now = 0
           for (const gap of gaps) {
             now += gap
-            now += w.wait(now)
-            w.record(now)
+            for (let wait = take(now); wait > 0; wait = take(now)) now += wait
             starts.push(now)
           }
           for (const s of starts) {

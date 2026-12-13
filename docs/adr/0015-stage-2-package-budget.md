@@ -19,7 +19,8 @@ Settled with the maintainer for all stage-2 features (issues #13–#18):
 - Every stage-2 feature has its own `size-limit` budget for its typical import, as in ADR 8:
   `createBreaker()` ≤ 0.7 kB (raised to 0.8 kB in ADR 17), `batch()` ≤ 0.6 kB (raised to 0.85 kB in ADR 19), `tokenBucket` adds ≤ 0.3 kB (ADR 21: 110 B) and `aimd` adds
   ≤ 0.35 kB to a typical `createLimiter` import (ADR 25: 304 B), `createKeyedLimiter()` ≤ 1.6 kB including
-  `createLimiter` (ADR 23: 1 499 B), `hedge()` ≤ 0.5 kB and `hedged()` with a percentile delay ≤ 0.8 kB.
+  `createLimiter` (ADR 23: 1 499 B), `hedge()` ≤ 0.5 kB (raised to 0.7 kB in ADR 27) and `hedged()` with a percentile delay ≤ 0.8 kB
+  (ADR 27: 794 B).
 - `createLimiter()` stays ≤ 1.2 kB (raised to 1.25 kB in ADR 25 for the `concurrency` getter and
   the generic concurrency-strategy hook). Limiter extensions are opt-in objects and factories, never new
   branches inside `createLimiter`, so unused code is tree-shaken.

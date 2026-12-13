@@ -1,6 +1,5 @@
 import { defaultClock, type Clock } from '../core/clock'
 import { QueueClearedError, toAbortError } from '../core/errors'
-import { onAbort } from '../core/signals'
 import { count, fail } from './count'
 import { pop, push, remove, type HeapNode } from './heap'
 import { createWindow } from './window'
@@ -53,7 +52,8 @@ export interface Limiter {
 
 interface Entry extends HeapNode {
   go(): unknown
-  off(): void
+  /** The task's `opts.signal`, if any. */
+  a?: AbortSignal | undefined
   reject(error: unknown): void
 }
 
@@ -79,7 +79,28 @@ export function createLimiter(opts: LimiterOptions = {}): Limiter {
   let timer = false
   let idle: (() => void)[] = []
   let empty: (() => void)[] = []
-
+  // Tasks (queued or running) per signal, with one `abort` listener per signal rather than per
+  // task: many tasks on one signal subscribe in O(1) each and abort in O(n) together.
+  const watched = new Map<AbortSignal, Set<Entry>>()
+  const onAbort = ({ target }: Event) => {
+    const signal = target as AbortSignal
+    for (const entry of watched.get(signal)!) {
+      // A queued task leaves the queue; a running one rejects at once but keeps its slot.
+      remove(queue, entry)
+      entry.reject(toAbortError(signal))
+      // Deleting the current item while iterating a Set is safe; the last one drops the listener.
+      unwatch(entry)
+    }
+    notify()
+  }
+  const unwatch = (entry: Entry) => {
+    const { a } = entry
+    const entries = watched.get(a!)
+    if (entries?.delete(entry) && !entries.size) {
+      watched.delete(a!)
+      a!.removeEventListener('abort', onAbort)
+    }
+  }
   const notify = () => {
     if (!queue.length) {
       empty = wake(empty)
@@ -112,26 +133,28 @@ export function createLimiter(opts: LimiterOptions = {}): Limiter {
     new Promise<T>((resolve, reject) => {
       const { signal } = o
       if (signal?.aborted) return reject(toAbortError(signal))
-      // One listener for the task's whole life: removes it from the queue while queued, rejects
-      // at once while running (the slot is held until `fn` settles). Removed when `fn` settles.
-      const off = onAbort(signal, () => {
-        if (remove(queue, entry)) notify()
-        reject(toAbortError(signal!))
-      })
       const entry: Entry = {
         p: o.priority ?? 0,
         s: seq++,
         i: -1,
-        off,
+        a: signal,
         reject,
         go: () =>
           new Promise<T>((r) => r(fn(signal ?? new AbortController().signal)))
             .then(resolve, reject)
             .then(() => {
-              off()
+              unwatch(entry)
               pending--
               drain()
             }),
+      }
+      if (signal) {
+        const entries = watched.get(signal)
+        if (entries) entries.add(entry)
+        else {
+          watched.set(signal, new Set([entry]))
+          signal.addEventListener('abort', onAbort)
+        }
       }
       push(queue, entry)
       drain()
@@ -152,7 +175,7 @@ export function createLimiter(opts: LimiterOptions = {}): Limiter {
     },
     clear(reason) {
       for (const entry of queue.splice(0)) {
-        entry.off()
+        unwatch(entry)
         entry.reject(new QueueClearedError('Queue cleared', { cause: reason }))
       }
       notify()

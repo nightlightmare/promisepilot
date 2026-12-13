@@ -27,8 +27,10 @@ in detail.
   - aborted while running → the `run()` promise rejects with `AbortError` at once, like every wait
     in this package; the slot stays taken until `fn` itself settles, so `concurrency` bounds the
     work that is really running.
-  - One abort listener per task covers both phases and is removed when the task settles or is
-    cleared (no listener leaks on long-lived signals).
+  - One abort listener per **signal** (not per task) covers both phases for every task of the
+    limiter that uses it; it is added with the first such task and removed when the last one
+    settles, is cleared or is aborted (no listener leaks on long-lived signals). See the amendment
+    below.
 - **Signal passed to `fn`**: `opts.signal` itself, or a fresh never-aborting signal when none is
   given (not a shared one, so user listeners cannot pile up on it).
 - **`clear(reason)`**: rejects every queued task with `QueueClearedError` (`message: 'Queue
@@ -46,3 +48,14 @@ in detail.
 
 The §4 signatures are unchanged. Aborting reacts immediately for the caller, while the limits keep
 counting the work that is actually in flight.
+
+## Amendment (2026-12-13)
+
+- **Shared signals.** The first version added one `abort` listener per task. With many queued tasks
+  on one signal this costs O(n) memory on the signal and, in Node, O(n) per subscribe, so queueing
+  20 000 tasks on one signal took seconds. The limiter now keeps a `Map<AbortSignal, Set<task>>` and
+  one listener per signal. The listener stays while any task using the signal is queued **or
+  running**, because a running task must still reject at once on abort. Aborting the signal rejects
+  its tasks in insertion order and removes the listener.
+- **Aborting a running task** is kept as decided above: the `run()` promise rejects at once, the slot
+  stays taken until `fn` settles (maintainer decision).

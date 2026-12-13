@@ -202,7 +202,9 @@ Invalid values throw `RangeError`. The returned limiter has:
 Cancellation through `signal`:
 
 - aborted before or while queued → rejects with `AbortError` and leaves the queue at once; no slot is lost;
-- aborted while running → rejects with `AbortError` at once and `fn`'s signal aborts; the slot is freed when `fn` settles.
+- aborted while running → rejects with `AbortError` at once and `fn`'s signal aborts; the slot is freed when `fn` settles, so `concurrency` always bounds the work that is really running.
+
+Many tasks can share one `signal` cheaply: the limiter adds a single `abort` listener per signal, whatever the number of tasks using it, and removes it once none of them is queued or running.
 
 #### `mapLimit(items, limit, fn, opts?)`
 

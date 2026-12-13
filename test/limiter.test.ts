@@ -356,6 +356,102 @@ describe('createLimiter: abort', () => {
   })
 })
 
+/** Counts `abort` listeners added to and removed from `signal`. */
+function countListeners(signal: AbortSignal) {
+  const add = vi.spyOn(signal, 'addEventListener')
+  const remove = vi.spyOn(signal, 'removeEventListener')
+  return {
+    get added() {
+      return add.mock.calls.filter(([type]) => type === 'abort').length
+    },
+    get removed() {
+      return remove.mock.calls.filter(([type]) => type === 'abort').length
+    },
+  }
+}
+
+describe('createLimiter: shared signal', () => {
+  it('adds one abort listener for 20 000 queued tasks on the same signal', async () => {
+    const limiter = createLimiter({ concurrency: 1 })
+    const c = new AbortController()
+    const listeners = countListeners(c.signal)
+    const first = deferred()
+    void limiter.run(() => first.promise)
+    const runs: Promise<unknown>[] = []
+    for (let i = 0; i < 20_000; i++) runs.push(limiter.run(async () => i, { signal: c.signal }))
+    expect(limiter.size).toBe(20_000)
+    expect(listeners.added).toBe(1)
+    first.resolve()
+    await Promise.all(runs)
+    await limiter.onIdle()
+    expect(listeners.added).toBe(1)
+    expect(listeners.removed).toBe(1)
+  })
+
+  it('aborting a shared signal rejects its queued and running tasks and leaves others alone', async () => {
+    const limiter = createLimiter({ concurrency: 2 })
+    const c = new AbortController()
+    const listeners = countListeners(c.signal)
+    const work = deferred<string>()
+    const other = deferred<string>()
+    const shared = [
+      settle(limiter.run(() => work.promise, { signal: c.signal })),
+      settle(limiter.run(() => other.promise)),
+      settle(limiter.run(async () => 'q1', { signal: c.signal, priority: 1 })),
+      settle(limiter.run(async () => 'q2', { signal: c.signal })),
+    ]
+    const free = settle(limiter.run(async () => 'free'))
+    expect(limiter.size).toBe(3)
+    c.abort('stop')
+    expect(limiter.size).toBe(1)
+    await flush()
+    for (const i of [0, 2, 3]) {
+      expect(shared[i]!.error).toBeInstanceOf(AbortError)
+      expect((shared[i]!.error as AbortError).cause).toBe('stop')
+    }
+    expect(listeners.removed).toBe(1)
+    // The aborted running task still holds its slot until `fn` settles.
+    expect(limiter.pending).toBe(2)
+    expect(free.state).toBe('pending')
+    work.resolve('late')
+    await flush()
+    expect(free.value).toBe('free')
+    other.resolve('other')
+    await flush()
+    expect(shared[1]!.value).toBe('other')
+    expect(listeners.added).toBe(1)
+  })
+
+  it('removes the listener once no task uses the signal and adds it again for new tasks', async () => {
+    const limiter = createLimiter({ concurrency: 1 })
+    const c = new AbortController()
+    const listeners = countListeners(c.signal)
+    const a = deferred()
+    const b = deferred()
+    void limiter.run(() => a.promise, { signal: c.signal })
+    void limiter.run(() => b.promise, { signal: c.signal })
+    a.resolve()
+    await flush()
+    expect(listeners.removed).toBe(0)
+    b.resolve()
+    await flush()
+    expect(listeners).toMatchObject({ added: 1, removed: 1 })
+    await limiter.run(async () => {}, { signal: c.signal })
+    await flush()
+    expect(listeners).toMatchObject({ added: 2, removed: 2 })
+  })
+
+  it('removes the shared listener when clear() drops the last tasks using it', () => {
+    const limiter = createLimiter({ autoStart: false })
+    const c = new AbortController()
+    const listeners = countListeners(c.signal)
+    for (let i = 0; i < 3; i++)
+      void limiter.run(async () => {}, { signal: c.signal }).catch(() => {})
+    limiter.clear()
+    expect(listeners).toMatchObject({ added: 1, removed: 1 })
+  })
+})
+
 describe('createLimiter: onIdle, onEmpty', () => {
   it('resolve at once when already idle or empty', async () => {
     const limiter = createLimiter()

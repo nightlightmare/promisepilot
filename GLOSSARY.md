@@ -26,6 +26,9 @@
 - **Start**: the moment a task's function is called. The rate limit counts starts.
 - **Sliding window**: the rate-limit rule "at most `limit` starts in any `interval` ms", checked
   against the last `limit` start times kept in a ring buffer.
+- **Shared signal**: one `AbortSignal` passed to many `run` calls. A limiter adds a single
+  `abort` listener per shared signal, not one per task, and removes it when no task using it is
+  queued or running.
 - **Priority**: number given to `run`/`wrap`; higher starts first, ties start in insertion order.
 - **Paused**: a limiter that starts no queued tasks until `resume()` (`pause()` or
   `autoStart: false`).

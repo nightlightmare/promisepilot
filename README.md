@@ -455,6 +455,10 @@ const search = debounceAsync(
 - `pDebounce.promise(fn)` (share the running call) → `dedupe(fn, { key: () => '' })`.
 - `p-throttle` queues every call and limits how many start per interval; that is a rate limit, so use `createLimiter({ rate: { limit, interval } }).wrap(fn)`. `throttleAsync` is different: calls inside the interval are merged into one trailing invocation and share its result. `throttled.abort()` → `limiter.clear()`.
 
+## Benchmarks
+
+On 100 000 micro-tasks the limiter is as fast as `p-limit` and about 2.5× faster than `p-queue`; a successful `retry` call adds about 0.7 µs. Numbers and method: [docs/benchmarks.md](./docs/benchmarks.md). Run them with `pnpm bench`.
+
 ## License
 
 MIT © nightlightmare

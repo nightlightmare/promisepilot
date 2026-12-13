@@ -32,6 +32,15 @@
 - **Token bucket**: the rate strategy made by `tokenBucket`. Every start takes one **token**;
   tokens **refill** continuously at `refillPerSec` (fractions count) up to `capacity`, which is
   the largest burst. A waiting task starts the moment the next whole token is available.
+- **Keyed limiter**: object created by `createKeyedLimiter` that gives every **key** (a user,
+  tenant, host…; any `Map` key) its own **key limiter**, a plain limiter created on demand with the
+  same options and its own rate state.
+- **Live key**: a key whose limiter the keyed limiter currently holds; counted by `size`.
+- **Busy / idle key**: a key is busy while its limiter has queued or running tasks, idle
+  otherwise. Its **idle time** counts from when its last task settled or `get(key)` was last called.
+- **Dropped key**: a key the keyed limiter forgets, with its limiter and that limiter's state; only
+  idle keys are dropped, once idle for `idleTimeout` or **LRU** (least recently used first, where
+  `run` and `get` are uses) when there are more than `maxKeys`. Its next use creates a new limiter.
 - **Shared signal**: one `AbortSignal` passed to many `run` calls. A limiter adds a single
   `abort` listener per shared signal, not one per task, and removes it when no task using it is
   queued or running.

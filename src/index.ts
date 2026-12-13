@@ -19,9 +19,12 @@ export {
   type RetryOptions,
 } from './retry/index'
 export {
+  createKeyedLimiter,
   createLimiter,
   mapLimit,
   tokenBucket,
+  type KeyedLimiter,
+  type KeyedLimiterOptions,
   type Limiter,
   type LimiterOptions,
   type RateStrategy,

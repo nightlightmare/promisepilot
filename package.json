@@ -185,10 +185,17 @@
       "limit": "1.5 kB"
     },
     {
+      "name": "./limiter: createKeyedLimiter()",
+      "path": "dist/limiter.js",
+      "import": "{ createKeyedLimiter }",
+      "gzip": true,
+      "limit": "1.6 kB"
+    },
+    {
       "name": "./limiter (whole subpath)",
       "path": "dist/limiter.js",
       "gzip": true,
-      "limit": "1.8 kB"
+      "limit": "2.1 kB"
     },
     {
       "name": "./timing: debounceAsync()",

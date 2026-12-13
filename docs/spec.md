@@ -101,6 +101,18 @@ function createLimiter(opts?: LimiterOptions): Limiter;
 function tokenBucket(opts: { capacity: number; refillPerSec: number; initial?: number /* default capacity */ }): RateStrategy;
 type RateStrategy = (now: number) => (now: number) => number; // internal shape (ADR 20); build it with tokenBucket
 
+// Per-key limiter (stage 2): every key gets its own limiter with the same options
+function createKeyedLimiter<Key = string>(opts?: LimiterOptions & {
+  maxKeys?: number;       // default 1000; over it, idle keys are dropped LRU first
+  idleTimeout?: number;   // ms; an idle key is dropped after this long; default 60_000
+}): KeyedLimiter<Key>;
+interface KeyedLimiter<Key> {
+  run<T>(key: Key, fn: (signal: AbortSignal) => Promise<T>, opts?: { priority?: number; signal?: AbortSignal }): Promise<T>;
+  get(key: Key): Limiter;            // creates on demand
+  delete(key: Key): void;            // like limiter.clear() for that key, then forget it
+  readonly size: number;             // number of live keys
+}
+
 // Parallel map with a limit
 function mapLimit<I, O>(items: Iterable<I> | AsyncIterable<I>, limit: number,
   fn: (item: I, index: number, signal: AbortSignal) => Promise<O>,
@@ -200,6 +212,7 @@ promisepilot/
 │  │  ├─ heap.ts           # priority queue (binary heap, stable by insertion order)
 │  │  ├─ window.ts         # RateStrategy type; sliding window for rate limit (ring buffer of timestamps)
 │  │  ├─ token-bucket.ts   # tokenBucket rate strategy (stage 2)
+│  │  ├─ keyed.ts          # createKeyedLimiter (stage 2)
 │  │  ├─ limiter.ts
 │  │  └─ map-limit.ts
 │  ├─ timing/
@@ -225,7 +238,7 @@ promisepilot/
 - **Priorities** are implemented with a binary heap; FIFO order is kept for equal priority (an insertion counter as the secondary key).
 - **Clock injection** allows testing without global fake timers and gives users the same tool.
 - **No Node APIs:** works in the browser, Deno, Bun, Workers.
-- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.2 kB (≤ 1.5 kB with `tokenBucket`), `createBreaker` ≤ 0.8 kB, `batch` ≤ 0.85 kB (stage-2 budgets: §10). A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
+- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.2 kB (≤ 1.5 kB with `tokenBucket`), `createKeyedLimiter` ≤ 1.6 kB (with `createLimiter`), `createBreaker` ≤ 0.8 kB, `batch` ≤ 0.85 kB (stage-2 budgets: §10). A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
 
 ## 6. Test plan
 
@@ -251,6 +264,7 @@ promisepilot/
   - `onIdle` and `onEmpty`;
   - aborting a queued task removes it from the queue, and no slot is lost;
   - token bucket: a full bucket bursts `capacity` starts, then one start per `1000 / refillPerSec` ms at the exact moment a token is available; refill starts at limiter creation with `initial` tokens; every limiter gets its own bucket from one spec; only real starts take tokens.
+- **keyed limiter:** every key gets its own limiter and rate state; idle keys are dropped after `idleTimeout` (counted from when the last task settled) and LRU first over `maxKeys`; busy keys never are (`size` may exceed `maxKeys` until they are idle); `delete` clears and forgets a key; no timer is pending, whatever the keys do.
 - **debounce/throttle/latest/dedupe:**
   - only the last call is executed;
   - `share` and `reject` modes for superseded calls;
@@ -262,13 +276,14 @@ promisepilot/
 
 - Random task schedules (durations, priorities, abort moments) are generated for the limiter. Invariants: concurrency and rate are never violated, every task settles with exactly one outcome, `size + pending` converges to 0.
 - Token bucket: with random capacities, (fractional) refill rates, `initial` and arrival times, any window of length `t` holds at most `capacity + refillPerSec·t` starts; after any history and any idle time, at most `capacity` tasks start at once.
+- Keyed limiter: with random runs, `get`s, `delete`s and abort moments over a few keys and random `maxKeys` and `idleTimeout`, no key ever runs more than `concurrency` tasks at once and never on two limiters at once (a busy key is never dropped), every task settles once, and every key is dropped once idle long enough.
 - For `latest`, with random sequences of calls and response times, the final value always corresponds to the last call.
 
 ### 6.3 Leaks and reliability
 
 - Listener leak test: wrap `AbortSignal.prototype.addEventListener` and `removeEventListener` with a counter, run 10 000 operations with one long-lived signal; the difference must be 0.
 - Unhandled rejections test: a global `unhandledRejection` handler fails the test. All cancellation paths are covered.
-- Memory test (Node, `--expose-gc`): after 100 000 tasks through the limiter, the heap returns to its initial level ±5 %.
+- Memory test (Node, `--expose-gc`): after 100 000 tasks through the limiter, the heap returns to its initial level ±5 %; the same after 100 000 tasks over 25 000 keys of a keyed limiter, all of them dropped.
 
 ### 6.4 Compatibility and CI
 
@@ -534,7 +549,7 @@ createLimiter({ concurrency: 4, rate: tokenBucket({ capacity: 10, refillPerSec: 
 - Property: in any window of length `t`, starts ≤ `capacity + refillPerSec·t`; idle refill never exceeds capacity.
 - Budget: `tokenBucket` adds ≤ 0.3 kB to a typical `createLimiter` import (110 B at release; `createLimiter` + `tokenBucket` ≤ 1.5 kB, ADR 21). Details the issue left open are in ADR 20: `RateStrategy` is `(now) => take` with an internal shape, refill starts at limiter creation, only real starts take tokens, and the bucket is kept in GCRA form so a waiting task's timer lands exactly on the moment its token is available.
 
-#### Per-key limiter (#16, planned; depends on the token bucket)
+#### Per-key limiter (#16, implemented)
 
 ```ts
 // promisepilot/limiter
@@ -554,7 +569,7 @@ interface KeyedLimiter<Key> {
 - Every key gets its own limiter with the same options (its own rate state).
 - Only **idle** keys (no queued or running tasks) are evicted: LRU when `maxKeys` is exceeded, and after `idleTimeout`. A busy key is never evicted, so `size` may exceed `maxKeys` temporarily.
 - No built-in global limit across keys; the README shows composing with a shared `createLimiter`.
-- Budget: `createKeyedLimiter()` ≤ 1.6 kB including `createLimiter`.
+- Budget: `createKeyedLimiter()` ≤ 1.6 kB including `createLimiter` (1 499 B at release; the whole `./limiter` subpath ≤ 2.1 kB, ADR 23). Details the issue left open are in ADR 22: idle time counts from when the key's last task settled (or `get` touched it), `get` and `run` count as use for LRU, expired keys are dropped at the next call rather than by a timer (so an idle keyed limiter keeps nothing alive), a dropped key's limiter state (paused, `setConcurrency`, rate) is forgotten, an already aborted signal does not create the key, and options are validated at creation.
 
 #### Adaptive concurrency, AIMD (#17, planned)
 

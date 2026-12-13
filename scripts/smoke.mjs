@@ -73,6 +73,19 @@ const checkLimiter = async (m) => {
     [m.createLimiter({ rate }), m.createLimiter({ concurrency: 1, rate })].map(burst),
   )
   assert.throws(() => m.tokenBucket({ capacity: 0, refillPerSec: 1 }), RangeError)
+  // Every key gets its own limiter and bucket; idle keys are dropped LRU over maxKeys.
+  const keyed = m.createKeyedLimiter({ maxKeys: 2, rate })
+  await Promise.all(['a', 'b'].map((key) => burst({ run: (fn) => keyed.run(key, fn) })))
+  const c = keyed.get('c')
+  assert.equal(keyed.get('c'), c)
+  assert.equal(keyed.size, 2)
+  keyed.get('c').pause()
+  const cleared = keyed.run('c', task)
+  keyed.delete('c')
+  await assert.rejects(cleared, m.QueueClearedError)
+  await assert.rejects(keyed.run('d', task, { signal: AbortSignal.abort() }), m.AbortError)
+  assert.equal(keyed.size, 1)
+  assert.throws(() => m.createKeyedLimiter({ maxKeys: 0 }), RangeError)
 }
 const checkTiming = async (m) => {
   const search = m.debounceAsync(async (q, signal) => {

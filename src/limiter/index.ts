@@ -1,4 +1,5 @@
 export { createLimiter, type Limiter, type LimiterOptions, type RunOptions } from './limiter'
+export { aimd, type AimdOptions, type ConcurrencyStrategy } from './aimd'
 export { tokenBucket, type TokenBucketOptions } from './token-bucket'
 export type { RateStrategy } from './window'
 export { mapLimit } from './map-limit'

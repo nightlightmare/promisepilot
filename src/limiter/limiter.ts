@@ -2,11 +2,15 @@ import { defaultClock, type Clock } from '../core/clock'
 import { QueueClearedError, toAbortError } from '../core/errors'
 import { count } from './count'
 import { pop, push, remove, type HeapNode } from './heap'
+import type { ConcurrencyStrategy } from './aimd'
 import { slidingWindow, type RateStrategy } from './window'
 
 export interface LimiterOptions {
-  /** Max tasks running at once: an integer ≥ 1 or `Infinity`. Default `Infinity`. */
-  concurrency?: number
+  /**
+   * Max tasks running at once: an integer ≥ 1 or `Infinity`, or a `ConcurrencyStrategy` such as
+   * `aimd(...)` that gives this limiter its own adaptive limit. Default `Infinity`.
+   */
+  concurrency?: number | ConcurrencyStrategy
   /**
    * Rate limit: `{ limit, interval }` allows at most `limit` task starts in any sliding `interval`
    * ms; a `RateStrategy` such as `tokenBucket(...)` gives this limiter its own state of that strategy.
@@ -47,9 +51,16 @@ export interface Limiter {
   readonly size: number
   /** Number of running tasks. */
   readonly pending: number
-  /** Changes `concurrency` on the fly; a higher limit starts queued tasks at once. */
+  /** Current limit on tasks running at once; an adaptive limit changes as tasks settle. */
+  readonly concurrency: number
+  /**
+   * Changes `concurrency` on the fly; a higher limit starts queued tasks at once. On an adaptive
+   * limiter it switches back to this fixed limit for good.
+   */
   setConcurrency(n: number): void
 }
+
+type Watch = ReturnType<ConcurrencyStrategy>
 
 interface Entry extends HeapNode {
   go(): unknown
@@ -65,8 +76,16 @@ const wake = (waiters: (() => void)[]): [] => {
 
 /** Creates a queue that limits how many tasks run at once and how often they start. */
 export function createLimiter(opts: LimiterOptions = {}): Limiter {
-  const { rate, clock = defaultClock } = opts
-  let concurrency = count(opts.concurrency ?? Infinity, 'concurrency', true)
+  const { rate, clock = defaultClock, concurrency: c = Infinity } = opts
+  let concurrency = 0
+  // Adaptive limit: the strategy's state watches every task from its start and sets `concurrency`
+  // through the callback. `adapt` is 0 for a fixed limit, also after `setConcurrency`, which stops
+  // the callback for good; while the strategy itself runs, it still holds the (truthy) spec.
+  let adapt = c as Watch | 0
+  adapt =
+    typeof c == 'function'
+      ? c((n) => adapt && (concurrency = n))
+      : ((concurrency = count(c, 'concurrency', true)), 0)
   // Every limiter gets its own rate state from the (stateless) strategy.
   const take = rate && (typeof rate == 'function' ? rate : slidingWindow(rate))(clock.now())
   const queue: Entry[] = []
@@ -135,14 +154,13 @@ export function createLimiter(opts: LimiterOptions = {}): Limiter {
         i: -1,
         a: signal,
         reject,
-        go: () =>
-          new Promise<T>((r) => r(fn(signal ?? new AbortController().signal)))
-            .then(resolve, reject)
-            .then(() => {
-              unwatch(entry)
-              pending--
-              drain()
-            }),
+        // Called with no argument: `task` is the started task, watched by an adaptive limit.
+        go: (task = new Promise<T>((r) => r(fn(signal ?? new AbortController().signal)))) =>
+          (adapt ? adapt(task) : task).then(resolve, reject).then(() => {
+            unwatch(entry)
+            pending--
+            drain()
+          }),
       }
       if (signal) {
         const entries = watched.get(signal)
@@ -184,8 +202,12 @@ export function createLimiter(opts: LimiterOptions = {}): Limiter {
     get pending() {
       return pending
     },
+    get concurrency() {
+      return concurrency
+    },
     setConcurrency(n) {
       concurrency = count(n, 'concurrency', true)
+      adapt = 0
       drain()
     },
   }

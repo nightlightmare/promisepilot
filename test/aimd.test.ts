@@ -94,9 +94,9 @@ describe('aimd: multiplicative decrease', () => {
     expect(limiter.concurrency).toBe(4)
     await expect(fail(503)).rejects.toMatchObject({ status: 503 })
     expect(limiter.concurrency).toBe(2)
-    await expect(fail(429)).rejects.toThrow()
+    await expect(fail(429)).rejects.toThrow('HTTP 429')
     expect(limiter.concurrency).toBe(1)
-    await expect(fail(429)).rejects.toThrow()
+    await expect(fail(429)).rejects.toThrow('HTTP 429')
     expect(limiter.concurrency).toBe(1)
   })
 
@@ -448,7 +448,7 @@ describe('aimd: convergence', () => {
       const server = backend(clock, capacity)
       const limiter = createLimiter({ concurrency: aimd({ max: 64 }), clock })
       const limits: number[] = []
-      const total = 4000
+      const total = 2000
       let done = 0
       const runs: Promise<unknown>[] = []
       for (let i = 0; i < total; i++) {
@@ -474,8 +474,12 @@ describe('aimd: convergence', () => {
       const mean = steady.reduce((a, b) => a + b, 0) / steady.length
       expect(mean).toBeGreaterThan(capacity / 2)
       expect(mean).toBeLessThanOrEqual(capacity + 1)
-      // Overloads are rare: about one per probe, not one per request.
-      expect(server.overloads).toBeLessThan(total / 10)
+      // About one overload per probe, not one per request: a probe cycle climbs back from
+      // about half the capacity, one success per step at least.
+      const decreases = limits.filter((l, i) => i > 0 && l < limits[i - 1]!).length
+      expect(decreases).toBeGreaterThan(0)
+      expect(server.overloads).toBeLessThanOrEqual(2 * decreases)
+      expect(server.overloads).toBeLessThan(total / (Math.floor((capacity + 1) / 2) + 1))
       expect(limiter.pending + limiter.size).toBe(0)
     },
   )

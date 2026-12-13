@@ -186,54 +186,54 @@ promisepilot/
 
 ### 6.1 Unit
 
-- **`sleep`/`withTimeout`:** резолв по времени; abort до старта, во время и после; таймаут абортит сигнал, переданный в функцию; исходная ошибка задачи пробрасывается без обёртки.
-- **backoff:** таблица ожидаемых задержек для каждой стратегии jitter при фиксированном `random`; ограничение `maxDelay`; отсутствие переполнения при `attempt = 1000`.
+- **`sleep`/`withTimeout`:** resolves on time; abort before start, during and after; the timeout aborts the signal passed to the function; the task's original error is rethrown unwrapped.
+- **backoff:** a table of expected delays for each jitter strategy with a fixed `random`; the `maxDelay` cap; no overflow at `attempt = 1000`.
 - **retry:**
-  - успех с первой попытки (`onRetry` не вызван);
-  - успех на N-й попытке;
-  - исчерпание: `RetryError.attempts.length === retries + 1`;
-  - `StopRetry` прекращает ретраи сразу;
-  - асинхронный `shouldRetry`;
-  - `Retry-After` в секундах и в формате HTTP-date приоритетнее backoff, но ограничен `maxDelay`;
-  - `totalTimeout` прерывает во время backoff;
-  - abort во время попытки и во время паузы.
+  - success on the first attempt (`onRetry` not called);
+  - success on the N-th attempt;
+  - exhaustion: `RetryError.attempts.length === retries + 1`;
+  - `StopRetry` stops retrying immediately;
+  - async `shouldRetry`;
+  - `Retry-After` in seconds and in HTTP-date format takes precedence over backoff but is capped by `maxDelay`;
+  - `totalTimeout` interrupts during backoff;
+  - abort during an attempt and during a pause.
 - **limiter:**
-  - число одновременно выполняемых задач никогда не превышает `concurrency`;
-  - rate: в любом окне длиной `interval` стартов не больше `limit`;
-  - порядок по приоритету, FIFO при равных;
-  - `pause`/`resume`, `clear` отклоняет ожидающих, но не трогает выполняющиеся;
-  - `setConcurrency` на лету;
-  - `onIdle` и `onEmpty`;
-  - abort задачи в очереди удаляет её из очереди, слот не теряется.
+  - the number of concurrently running tasks never exceeds `concurrency`;
+  - rate: in any window of length `interval` there are at most `limit` starts;
+  - priority order, FIFO for equal priorities;
+  - `pause`/`resume`; `clear` rejects waiting tasks but does not touch running ones;
+  - `setConcurrency` on the fly;
+  - `onIdle` and `onEmpty`;
+  - aborting a queued task removes it from the queue, and no slot is lost.
 - **debounce/throttle/latest/dedupe:**
-  - только последний вызов исполняется;
-  - режимы `share` и `reject` для superseded;
+  - only the last call is executed;
+  - `share` and `reject` modes for superseded calls;
   - `leading` + `trailing`, `maxWait`, `flush`, `cancel`;
-  - `latest` абортит предыдущий сигнал, устаревший результат никогда не резолвится как актуальный;
-  - `dedupe` объединяет одновременные вызовы, ошибка не кэшируется.
+  - `latest` aborts the previous signal, and a stale result never resolves as the current one;
+  - `dedupe` joins concurrent calls, and errors are not cached.
 
 ### 6.2 Property-based (fast-check)
 
-- Генерируются случайные расписания задач (длительности, приоритеты, моменты abort) для limiter. Инварианты: concurrency и rate никогда не нарушены, каждая задача завершается ровно одним исходом, `size + pending` сходится к 0.
-- Для `latest` при случайных последовательностях вызовов и времён ответа итоговое значение всегда соответствует последнему вызову.
+- Random task schedules (durations, priorities, abort moments) are generated for the limiter. Invariants: concurrency and rate are never violated, every task settles with exactly one outcome, `size + pending` converges to 0.
+- For `latest`, with random sequences of calls and response times, the final value always corresponds to the last call.
 
-### 6.3 Утечки и надёжность
+### 6.3 Leaks and reliability
 
-- Тест утечки обработчиков: оборачиваем `AbortSignal.prototype.addEventListener` и `removeEventListener` счётчиком, выполняем 10 000 операций с одним долгоживущим сигналом, разница должна быть 0.
-- Тест на unhandled rejections: глобальный обработчик `unhandledRejection` проваливает тест. Покрываются все пути отмены.
-- Тест памяти (Node, `--expose-gc`): после 100 000 задач через limiter heap возвращается к исходному уровню ±5 %.
+- Listener leak test: wrap `AbortSignal.prototype.addEventListener` and `removeEventListener` with a counter, run 10 000 operations with one long-lived signal; the difference must be 0.
+- Unhandled rejections test: a global `unhandledRejection` handler fails the test. All cancellation paths are covered.
+- Memory test (Node, `--expose-gc`): after 100 000 tasks through the limiter, the heap returns to its initial level ±5 %.
 
-### 6.4 Совместимость и CI
+### 6.4 Compatibility and CI
 
-- Vitest на Node 22/24, smoke-тест `dist` на Node 20, Bun и Deno, браузеры через Vitest browser mode. Fallback `anySignal` проверяется юнит-тестом с подменой `AbortSignal.any`.
-- Типы: `expectTypeOf` проверяет вывод типов аргументов и результатов в `wrap`, `retryable`, `debounceAsync`.
+- Vitest on Node 22/24, a `dist` smoke test on Node 20, Bun and Deno, browsers via Vitest browser mode. The `anySignal` fallback is checked by a unit test that replaces `AbortSignal.any`.
+- Types: `expectTypeOf` checks inference of argument and result types in `wrap`, `retryable`, `debounceAsync`.
 - `publint`, `attw`, `size-limit`.
 
-### 6.5 Бенчмарки
+### 6.5 Benchmarks
 
-Throughput limiter против `p-limit` и `p-queue` на 100 000 микрозадач; накладные расходы `retry` без ошибок против прямого вызова. Цель: накладные расходы не больше, чем у `p-queue`.
+Limiter throughput against `p-limit` and `p-queue` on 100 000 micro-tasks; overhead of `retry` without errors against a direct call. Goal: overhead no higher than `p-queue`'s.
 
-## 7. README для GitHub
+## 7. README for GitHub
 
 ````markdown
 # 🧭 promisepilot
@@ -347,7 +347,7 @@ Full reference: [docs/api.md](https://github.com/yourname/promisepilot/blob/main
 MIT © Your Name
 ````
 
-## 8. Особенности для npm
+## 8. npm specifics
 
 ```json
 {
@@ -365,13 +365,13 @@ MIT © Your Name
 }
 ```
 
-Ключевые слова `p-limit` и `p-retry` помогают поиску при миграции. Это допустимая практика, но в README пакет не должен выдавать себя за них.
+The `p-limit` and `p-retry` keywords help people find the package when migrating. This is acceptable practice, but the README must not present the package as either of them.
 
 ## 9. PyPI
 
-Прямой порт **не рекомендуется** как первый шаг: в Python ниша плотно занята (`tenacity` для ретраев, `aiolimiter` для rate limit, `asyncio.Semaphore`, `anyio`), и отличие будет слабым. Имя `promisepilot` на PyPI свободно, но слово *promise* для Python-аудитории неестественно.
+A direct port is **not recommended** as a first step: in Python the niche is crowded (`tenacity` for retries, `aiolimiter` for rate limiting, `asyncio.Semaphore`, `anyio`), and the difference would be weak. The name `promisepilot` is available on PyPI, but the word *promise* feels unnatural to a Python audience.
 
-Если порт всё же нужен, лучше выпустить его под отдельным именем, сфокусированным на единственной дыре в экосистеме: async debounce/throttle/latest для asyncio. Готовое описание на этот случай:
+If a port is needed after all, it is better to release it under a separate name focused on the one gap in the ecosystem: async debounce/throttle/latest for asyncio. A ready-made description for that case:
 
 **PyPI summary:** `Debounce, throttle and latest-only for asyncio coroutines, with cancellation that actually cancels.`
 
@@ -399,37 +399,37 @@ async def load_tab(tab_id: str):
 MIT © Your Name
 ````
 
-## 10. План расширения
+## 10. Roadmap
 
-### Этап 1: MVP (v0.1–v0.4)
+### Stage 1: MVP (v0.1–v0.4)
 
 1. **v0.1:** `sleep`, `withTimeout`, `retry`, `retryable`, `retryOn`, `anySignal`.
-2. **v0.2:** `createLimiter` (concurrency, rate, приоритеты), `mapLimit`.
+2. **v0.2:** `createLimiter` (concurrency, rate, priorities), `mapLimit`.
 3. **v0.3:** `debounceAsync`, `throttleAsync`, `latest`, `dedupe`.
-4. **v0.4:** `promisepilot/testing` (ручной clock), гайд миграции с p-*.
+4. **v0.4:** `promisepilot/testing` (manual clock), a migration guide from p-*.
 
-### Этап 2: углубление
+### Stage 2: going deeper
 
-- **Circuit breaker** (`createBreaker({ failureThreshold, resetTimeout, halfOpenMax })`) с состояниями closed/open/half-open и событиями. Естественное дополнение к retry, часто пишется вручную.
-- **Limiter по ключам:** `run(fn, { key: userId })` с отдельными лимитами на ключ и LRU-очисткой неактивных ключей. Нужен для мульти-тенантных бэкендов и лимитов «на пользователя».
-- **Token bucket** как альтернативная стратегия rate limit (`rate: { strategy: 'bucket', capacity, refillPerSec }`) для burst-нагрузки.
-- **Адаптивная concurrency** (AIMD, как в TCP): лимитер сам уменьшает параллельность при росте ошибок 429/503 и увеличивает при успехах. Уникальная фича, которой нет у популярных аналогов.
-- **Hedged requests:** если первый запрос не ответил за p95, отправить дубль, взять первый ответ и отменить второй.
-- **Батчинг (DataLoader-подобный):** `batch(fn, { maxSize, maxWait })` собирает вызовы за окно в один запрос и раздаёт результаты.
+- **Circuit breaker** (`createBreaker({ failureThreshold, resetTimeout, halfOpenMax })`) with closed/open/half-open states and events. A natural complement to retry that is often written by hand.
+- **Per-key limiter:** `run(fn, { key: userId })` with separate limits per key and LRU eviction of inactive keys. Needed for multi-tenant backends and "per user" limits.
+- **Token bucket** as an alternative rate limit strategy (`rate: { strategy: 'bucket', capacity, refillPerSec }`) for bursty load.
+- **Adaptive concurrency** (AIMD, as in TCP): the limiter lowers its parallelism by itself when 429/503 errors grow and raises it on success. A unique feature that popular alternatives lack.
+- **Hedged requests:** if the first request has not answered within p95, send a duplicate, take the first response and cancel the other one.
+- **Batching (DataLoader-like):** `batch(fn, { maxSize, maxWait })` collects calls within a window into one request and hands out the results.
 
-### Этап 3: интеграции
+### Stage 3: integrations
 
-- **`promisepilot/fetch`:** `createFetch({ retry, limiter, timeout, dedupe })` возвращает обёрнутый `fetch` с готовыми политиками. Это самый частый сценарий, станет главным примером в README.
-- **Распределённый rate limit:** интерфейс `RateStore` (`increment(key, window)`) и отдельные пакеты `@promisepilot/redis`, `@promisepilot/upstash` для бэкендов с несколькими инстансами. Ядро остаётся без зависимостей.
-- **Наблюдаемость:** хуки `onEvent` в формате, совместимом с OpenTelemetry (attempt, wait, start, finish), и опциональный `@promisepilot/otel`.
-- **React-хуки** в отдельном пакете `@promisepilot/react`: `useDebouncedAsync`, `useLatest` с автоматическим abort при размонтировании.
+- **`promisepilot/fetch`:** `createFetch({ retry, limiter, timeout, dedupe })` returns a wrapped `fetch` with ready-made policies. This is the most common scenario and will become the main example in the README.
+- **Distributed rate limit:** a `RateStore` interface (`increment(key, window)`) and separate packages `@promisepilot/redis`, `@promisepilot/upstash` for backends with multiple instances. The core stays dependency-free.
+- **Observability:** `onEvent` hooks in an OpenTelemetry-compatible format (attempt, wait, start, finish), and an optional `@promisepilot/otel`.
+- **React hooks** in a separate package `@promisepilot/react`: `useDebouncedAsync`, `useLatest` with automatic abort on unmount.
 
-### Этап 4: продвижение
+### Stage 4: promotion
 
-- Статья «Почему ваш debounce возвращает старые результаты» с интерактивной демонстрацией гонки.
-- Сравнительная таблица с p-* и bottleneck (размер, отмена, утечки, композиция) с воспроизводимыми бенчмарками в репозитории.
-- Codemod (`npx promisepilot-migrate`) на jscodeshift для автоматической замены `p-retry` и `p-limit`.
+- An article "Why your debounce returns stale results" with an interactive demo of the race.
+- A comparison table with p-* and bottleneck (size, cancellation, leaks, composition) with reproducible benchmarks in the repository.
+- A codemod (`npx promisepilot-migrate`) on jscodeshift to replace `p-retry` and `p-limit` automatically.
 
-### Метрики
+### Metrics
 
-Загрузки в неделю, число зависимых пакетов, issues с багами отмены и утечек (цель: ноль открытых), размер бандла не растёт выше бюджета.
+Weekly downloads, number of dependent packages, issues about cancellation and leak bugs (goal: zero open), bundle size does not grow above the budget.

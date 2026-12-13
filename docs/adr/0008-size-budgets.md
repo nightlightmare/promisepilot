@@ -18,7 +18,7 @@ covers one function or everything its subpath exports.
   `size-limit`'s `import` option: `import { retry } from 'promisepilot/retry'` ≤ 1.2 kB,
   `import { createLimiter } from 'promisepilot/limiter'` ≤ 1.2 kB.
 - Each subpath imported as a whole (with helpers such as `retryOn`/`mapLimit` and the error
-  classes) has its own, separate limit to catch regressions: `./retry` 1.7 kB, `./limiter` 1.7 kB (raised to 1.8 kB in ADR 21).
+  classes) has its own, separate limit to catch regressions: `./retry` 1.7 kB, `./limiter` 1.7 kB (raised to 1.8 kB in ADR 21 and to 2.1 kB in ADR 23).
 - `docs/spec.md` §5 states this rule next to the budgets.
 
 ## Consequences

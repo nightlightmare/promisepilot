@@ -10,6 +10,21 @@ export type DebouncedFn<A extends unknown[], T> = ((...args: A) => Promise<T>) &
   readonly pending: boolean
 }
 
+/**
+ * `unknown` when the parameter list `A` has a fixed length and no optional parameters, else
+ * `never`. A function without a signal parameter still gets the signal as an extra last argument
+ * at run time, so optional and rest parameters would receive it: such functions must declare the
+ * signal parameter.
+ */
+export type FixedArgs<A extends unknown[]> = number extends A['length']
+  ? never
+  : A extends Required<A>
+    ? unknown
+    : never
+
+/** `unknown` when `F` takes no parameters at all (not even optional or rest ones), else `never`. */
+export type NoArgs<F extends () => unknown> = Parameters<F> extends [] ? unknown : never
+
 type Waiter<T> = [resolve: (value: T | PromiseLike<T>) => void, reject: (error: unknown) => void]
 
 interface Run<T> {

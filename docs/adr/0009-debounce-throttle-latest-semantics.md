@@ -57,7 +57,8 @@ they start an invocation.
   The §4 signature `fn: (...args: [...A, AbortSignal]) => Promise<T>` is kept as is. TypeScript
   infers `A` only when `fn` declares the signal as its last parameter, so `(q: string) => …` does
   not compile and needs `(q: string, _signal: AbortSignal) => …`; a function with no parameters
-  infers `A = unknown[]`.
+  infers `A = unknown[]`. (Amended by ADR 12: overloads now accept functions without a signal
+  parameter and infer `[]` for functions without parameters.)
 
 ## Consequences
 

@@ -258,7 +258,7 @@ Calls `fn(item, index, signal)` for every item of an `Iterable` or `AsyncIterabl
 
 Exports `debounceAsync`, `throttleAsync`, `latest`, `dedupe`, `AbortError` and the `DebouncedFn`, `DebounceOptions`, `ThrottleOptions` and `DedupeOptions` types.
 
-`debounceAsync`, `throttleAsync` and `latest` call `fn(...args, signal)`: declare the `signal` as the last parameter of `fn` (name it `_signal` if you don't use it) so TypeScript can infer the arguments of the returned function. The signal aborts with `AbortError` when the invocation is superseded or cancelled.
+`debounceAsync`, `throttleAsync` and `latest` call `fn(...args, signal)`. The signal aborts with `AbortError` when the invocation is superseded or cancelled; pass it on to `fetch` and friends so superseded work is really cancelled. If `fn` doesn't need it, leave the parameter out: `debounceAsync(async (q: string) => …, 300)` returns a function of `(q: string)`. A function with optional or rest parameters must declare the `signal` as its last parameter, because it would otherwise receive the signal in one of them; TypeScript rejects it until it does.
 
 A newer invocation always **supersedes** one that is still running: its signal aborts and its result or error is ignored, so a stale result never resolves a caller.
 

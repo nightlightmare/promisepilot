@@ -6,7 +6,7 @@
 [![license](https://img.shields.io/npm/l/promisepilot)](./LICENSE)
 ![zero deps](https://img.shields.io/badge/dependencies-0-brightgreen)
 
-**Retry, rate limiting, concurrency, async debounce and timeouts with one coherent API built around `AbortSignal`.** Zero dependencies, under 5 kB min+gzip, runs everywhere.
+**Retry, rate limiting, concurrency, async debounce and timeouts with one coherent API built around `AbortSignal`.** Zero dependencies, under 5.5 kB min+gzip, runs everywhere.
 
 ```sh
 npm install promisepilot
@@ -90,6 +90,34 @@ const limiter = createLimiter({
 Every start takes one token; tokens refill continuously and never pile up above `capacity`. A
 waiting task starts at the exact moment the next token is available, with one timer and no polling.
 `tokenBucket(...)` is only a description: every limiter you pass it to gets its own bucket.
+
+### Adaptive concurrency
+
+When you don't know how much load a backend takes, let the limiter find out:
+
+```ts
+import { aimd, createLimiter } from 'promisepilot'
+
+const limiter = createLimiter({ concurrency: aimd({ max: 32 }) })
+
+const get = (url: string) =>
+  limiter.run((signal) =>
+    fetch(url, { signal }).then((r) => {
+      if (!r.ok) throw Object.assign(new Error(r.statusText), { status: r.status })
+      return r.json()
+    }),
+  )
+```
+
+It works like TCP congestion control (AIMD: additive increase, multiplicative decrease). The limit
+starts at `min` (1) and grows by one after every full round of successful tasks, up to `max`. An
+overload error (status 429 or 503 by default) halves it, at most once per round of in-flight
+tasks: when 20 concurrent requests all get a 429, the limit halves once, not twenty times. Other
+errors leave it alone. `limiter.concurrency` shows the current limit, and `setConcurrency(n)`
+switches back to a fixed one. Every limiter (and every key of a keyed limiter) adapts on its own.
+
+Some requests still fail while the limit probes for more room, so pair it with `retry` (see
+[Composition](#composition)).
 
 ### Per-key limits
 
@@ -324,13 +352,13 @@ Ready-made `shouldRetry` predicates:
 
 ### `promisepilot/limiter`
 
-Exports `createLimiter`, `tokenBucket`, `createKeyedLimiter`, `mapLimit`, `QueueClearedError`, `AbortError` and the `Limiter`, `LimiterOptions`, `RunOptions`, `RateStrategy`, `TokenBucketOptions`, `KeyedLimiter` and `KeyedLimiterOptions` types.
+Exports `createLimiter`, `tokenBucket`, `aimd`, `createKeyedLimiter`, `mapLimit`, `QueueClearedError`, `AbortError` and the `Limiter`, `LimiterOptions`, `RunOptions`, `RateStrategy`, `TokenBucketOptions`, `ConcurrencyStrategy`, `AimdOptions`, `KeyedLimiter` and `KeyedLimiterOptions` types.
 
 #### `createLimiter(opts?)`
 
 | Option        | Default        | Meaning                                                                                              |
 | ------------- | -------------- | ---------------------------------------------------------------------------------------------------- |
-| `concurrency` | `Infinity`     | Max tasks running at once: an integer ≥ 1 or `Infinity`.                                             |
+| `concurrency` | `Infinity`     | Max tasks running at once: an integer ≥ 1 or `Infinity`; or `aimd(...)` for an adaptive limit.       |
 | `rate`        | none           | `{ limit, interval }`: at most `limit` starts in any sliding `interval` (ms); or `tokenBucket(...)`. |
 | `autoStart`   | `true`         | `false` creates the limiter paused; call `resume()`.                                                 |
 | `clock`       | `defaultClock` | Time source for the rate limit, for tests.                                                           |
@@ -343,7 +371,8 @@ Invalid values throw `RangeError`. The returned limiter has:
 - `clear(reason?)`: rejects every queued task with `QueueClearedError` (`cause` is `reason`); running tasks are not affected.
 - `onEmpty()`: resolves when nothing is queued. `onIdle()`: when nothing is queued or running.
 - `size`: number of queued tasks. `pending`: number of running tasks.
-- `setConcurrency(n)`: changes the limit on the fly; raising it starts queued tasks at once.
+- `concurrency`: the current limit on running tasks (it changes as tasks settle under `aimd`).
+- `setConcurrency(n)`: changes the limit on the fly; raising it starts queued tasks at once. On an `aimd` limiter it switches to the fixed limit `n` for good.
 
 Cancellation through `signal`:
 
@@ -370,6 +399,28 @@ Invalid values throw `RangeError` from `tokenBucket()`.
 - In any span of `t` ms, at most `capacity + refillPerSec · t / 1000` tasks start.
 - The strategy is a spec, not shared state: each limiter that gets it creates its own bucket, with `initial` tokens at its creation, refilling from then on. Share one limiter to share one bucket.
 - `RateStrategy`'s call shape is internal and may change; create strategies with `tokenBucket`.
+
+#### `aimd(opts?)`
+
+Returns a `ConcurrencyStrategy` for `createLimiter({ concurrency })`: an adaptive limit.
+
+| Option       | Default                    | Meaning                                                               |
+| ------------ | -------------------------- | --------------------------------------------------------------------- |
+| `min`        | `1`                        | Lowest limit (integer ≥ 1).                                           |
+| `max`        | `64`                       | Highest limit (integer ≥ `min`, or `Infinity`).                       |
+| `initial`    | `min`                      | Limit when a limiter is created (integer in `[min, max]`).            |
+| `decrease`   | `0.5`                      | Factor applied on overload (number in `[0, 1)`; `0` drops to `min`).  |
+| `isOverload` | `retryOn.status(429, 503)` | `(err) => boolean`: which task errors mean the backend is overloaded. |
+
+Invalid values throw `RangeError` from `aimd()`.
+
+- Additive increase: every successful task adds `1 / current` to the limit, so a full round of `current` successes adds 1, never above `max`. The limit stays an integer.
+- Multiplicative decrease: an overload error sets the limit to `max(min, floor(current · decrease))`, at most once per in-flight generation. Tasks that started before the last decrease cannot decrease it again, so a burst of concurrent overload errors decreases it once; a task started after it can.
+- Other errors change nothing. A throwing `isOverload` counts as an overload and the task rejects with what it threw.
+- A decrease never stops running tasks: new tasks start only when fewer than the new limit run, so `pending` can exceed `concurrency` for a while.
+- What counts is what the task function does: a task whose `signal` aborted while it ran still counts when its function settles. Tasks that never started count for nothing.
+- `setConcurrency(n)` detaches the strategy for good: tasks that settle later no longer change the limit.
+- The strategy is a spec, not shared state: each limiter that gets it (each key of a keyed limiter too) starts at `initial` and adapts on its own. `ConcurrencyStrategy`'s call shape is internal and may change; create strategies with `aimd`.
 
 #### `createKeyedLimiter(opts?)`
 
@@ -614,7 +665,7 @@ await Promise.all(urls.map((url) => limiter.run((signal) => fetch(url, { signal 
 - `limit(fn, ...args)` → `limiter.run(() => fn(...args))`, or wrap once: `const limited = limiter.wrap(fn)`.
 - `limit.activeCount` → `limiter.pending`; `limit.pendingCount` → `limiter.size`.
 - `limit.clearQueue()` → `limiter.clear()`; the cleared tasks reject with `QueueClearedError` instead of staying pending forever.
-- `limit.concurrency = n` → `limiter.setConcurrency(n)`.
+- `limit.concurrency = n` → `limiter.setConcurrency(n)`; reading `limit.concurrency` → `limiter.concurrency`.
 - `limit.map(items, fn)` → `mapLimit(items, 4, fn)`, which also takes async iterables and a `signal`.
 - `limitFunction(fn, { concurrency })` → `createLimiter({ concurrency }).wrap(fn)`.
 
@@ -637,7 +688,7 @@ await limiter.run((signal) => fetch(url, { signal }), { priority: 1 })
 - `pause()` / `start()` → `pause()` / `resume()`; `autoStart` is the same option.
 - `clear()` → `clear(reason?)`, which rejects the queued tasks with `QueueClearedError` (p-queue leaves their promises pending).
 - `onEmpty()`, `onIdle()`, `size` and `pending` keep their names and meaning.
-- `queue.concurrency = n` → `limiter.setConcurrency(n)`.
+- `queue.concurrency = n` → `limiter.setConcurrency(n)`; reading `queue.concurrency` → `limiter.concurrency`.
 - `timeout` → wrap the task: `limiter.run((signal) => withTimeout((s) => task(s), 5000, { signal }))`.
 - Rate limit: p-queue's default fixed windows can start up to `2 × intervalCap` tasks around a window boundary; promisepilot always uses a sliding window, like `new PQueue({ …, strict: true })`, so it may start some tasks a little later. `carryoverIntervalCount` has no equivalent: the window counts starts, not running tasks.
 - Events (`active`, `completed`, `error`, …) and `onSizeLessThan` have no equivalent yet.

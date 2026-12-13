@@ -14,7 +14,7 @@ npm install promisepilot
 
 Works in Node 20+, Bun, Deno, browsers and Workers. ESM and CommonJS, fully typed.
 
-> **Status: v0.6.** This release ships the core primitives, retry, the limiter (concurrency, rate
+> **Status:** pre-1.0; see the [changelog](./CHANGELOG.md) for release history. The package ships the core primitives, retry, the limiter (concurrency, rate
 > limit, priorities) with `mapLimit`, the timing helpers (`debounceAsync`, `throttleAsync`,
 > `latest`, `dedupe`), a circuit breaker (`createBreaker`), DataLoader-like batching (`batch`)
 > and a manual clock for tests (`promisepilot/testing`).

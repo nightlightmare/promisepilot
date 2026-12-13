@@ -159,7 +159,8 @@ Calls `fn({ attempt, retriesLeft, elapsed, signal })` until it resolves.
 How a run ends:
 
 - `fn` resolves → that value;
-- retries run out, or `shouldRetry` returns `false` → `RetryError` with `attempts: { error, at }[]` and the last error as `cause`;
+- retries run out → `RetryError` with `attempts: { error, at }[]` and the last error as `cause`;
+- `shouldRetry` returns `false` → the error of that attempt, as is (like `p-retry`);
 - `fn` throws `StopRetry` → that `StopRetry`, no more attempts;
 - `signal` aborts → `AbortError`; `totalTimeout` passes → `TimeoutError`.
 

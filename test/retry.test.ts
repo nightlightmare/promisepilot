@@ -125,15 +125,26 @@ describe('retry', () => {
     expect(fn).toHaveBeenCalledTimes(2)
   })
 
-  it('gives up with RetryError when shouldRetry says no, even asynchronously', async () => {
+  it('rejects with the original error when shouldRetry says no, even asynchronously', async () => {
     const clock = createTestClock()
+    const errors: unknown[] = []
     const shouldRetry = vi.fn<ShouldRetry>(async (err) => (err as Error).message != 'e2')
-    const fn = flaky(Infinity, 'x')
+    const fn = flaky(Infinity, 'x', (n) => (errors[n] = new Error(`e${n}`)))
     const r = settle(retry(fn, { ...base, clock, shouldRetry }))
     await clock.advance(10_000)
     expect(fn).toHaveBeenCalledTimes(2)
-    expect((r.error as RetryError).attempts).toHaveLength(2)
+    expect(r.error).toBe(errors[2])
+    expect(r.error).not.toBeInstanceOf(RetryError)
     expect(shouldRetry.mock.calls[0]?.[1]).toEqual({ attempt: 1, retriesLeft: 3, elapsed: 0 })
+  })
+
+  it('rejects with the original error when shouldRetry declines the first attempt', async () => {
+    const error = { status: 404 }
+    const fn = flaky(Infinity, 'x', () => error)
+    await expect(retry(fn, { shouldRetry: () => false, clock: createTestClock() })).rejects.toBe(
+      error,
+    )
+    expect(fn).toHaveBeenCalledTimes(1)
   })
 
   it('does not consult shouldRetry after the last attempt', async () => {

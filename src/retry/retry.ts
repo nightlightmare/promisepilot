@@ -27,7 +27,7 @@ export interface RetryOptions {
   attemptTimeout?: number
   /** Time limit for the whole run, pauses included; rejects with `TimeoutError`. */
   totalTimeout?: number
-  /** Decides whether a failed attempt is retried. Default: every error is retried. */
+  /** Whether to retry a failed attempt; on `false` the run rejects with that error as is. */
   shouldRetry?: (err: unknown, ctx: AttemptContext) => boolean | Promise<boolean>
   /** Server-requested delay in ms, preferred over backoff. Default reads `Retry-After`. */
   retryAfter?: (err: unknown) => number | undefined
@@ -42,8 +42,8 @@ export interface RetryOptions {
 
 /**
  * Calls `fn` until it resolves, waiting with exponential backoff between attempts.
- * Rejects with `RetryError` when retries run out or `shouldRetry` declines, with a thrown
- * `StopRetry` as is, with `AbortError` when `signal` aborts, and with `TimeoutError` when
+ * Rejects with `RetryError` when retries run out, with the attempt's own error when
+ * `shouldRetry` declines it, with a thrown `StopRetry` as is, with `AbortError` when `signal` aborts, and with `TimeoutError` when
  * `totalTimeout` passes. `fn` gets a signal that aborts on any of those and on `attemptTimeout`.
  */
 export function retry<T>(
@@ -89,13 +89,13 @@ export function retry<T>(
         if (run.aborted || error instanceof StopRetry) throw error
         attempts.push({ error, at: clock.now() })
         const c = ctx()
+        if (c.retriesLeft < 1) throw new RetryError(attempts)
         if (
-          c.retriesLeft < 1 ||
-          (shouldRetry &&
-            // oxlint-disable-next-line no-await-in-loop -- attempts are sequential
-            !(await guard(async () => shouldRetry(error, c), undefined, run, clock)))
+          shouldRetry &&
+          // oxlint-disable-next-line no-await-in-loop -- attempts are sequential
+          !(await guard(async () => shouldRetry(error, c), undefined, run, clock))
         ) {
-          throw new RetryError(attempts)
+          throw error
         }
         const hinted = retryAfter(error)
         delay =

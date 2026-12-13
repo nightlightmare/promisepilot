@@ -41,3 +41,4 @@ export {
   type BreakerOptions,
   type BreakerState,
 } from './breaker/index'
+export { batch, type BatchedFn, type BatchOptions } from './batch/index'

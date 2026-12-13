@@ -6,7 +6,7 @@
 [![license](https://img.shields.io/npm/l/promisepilot)](./LICENSE)
 ![zero deps](https://img.shields.io/badge/dependencies-0-brightgreen)
 
-**Retry, rate limiting, concurrency, timeouts and cancellation with one coherent API built around `AbortSignal`.** Zero dependencies, about 3 kB min+gzip, runs everywhere.
+**Retry, rate limiting, concurrency, async debounce and timeouts with one coherent API built around `AbortSignal`.** Zero dependencies, under 4 kB min+gzip, runs everywhere.
 
 ```sh
 npm install promisepilot
@@ -14,13 +14,13 @@ npm install promisepilot
 
 Works in Node 20+, Bun, Deno, browsers and Workers. ESM and CommonJS, fully typed.
 
-> **Status: v0.2.** This release ships the core primitives, retry, and the limiter (concurrency,
-> rate limit, priorities) with `mapLimit`. Async debounce/throttle, `latest` and `dedupe` are
-> planned for the next releases.
+> **Status: v0.3.** This release ships the core primitives, retry, the limiter (concurrency, rate
+> limit, priorities) with `mapLimit`, and the timing helpers (`debounceAsync`, `throttleAsync`,
+> `latest`, `dedupe`). A ready-made manual clock (`promisepilot/testing`) is planned next.
 
 ## Why
 
-You probably have `p-retry`, `p-limit`, `p-queue`, a hand-written `sleep` and a `withTimeout` helper in the same project. They don't share cancellation semantics, some leave abort listeners behind on long-lived signals, and a timeout usually doesn't cancel the work it gave up on. `promisepilot` replaces them with primitives that share one model:
+You probably have `p-retry`, `p-limit`, `p-queue`, `lodash.debounce`, a hand-written `sleep` and a `withTimeout` helper in the same project. They don't share cancellation semantics, some leave abort listeners behind on long-lived signals, a timeout usually doesn't cancel the work it gave up on, and a promise-unaware debounce lets a stale search response overwrite a fresh one. `promisepilot` replaces them with primitives that share one model:
 
 - **`AbortSignal` everywhere.** Every function takes a `signal`; every wait (backoff, queue, timeout, sleep) stops immediately when it aborts, and every listener is removed when the operation settles.
 - **Composable.** Wrappers return functions with the same signature.
@@ -80,6 +80,44 @@ import { mapLimit } from 'promisepilot/limiter'
 const users = await mapLimit(ids, 5, (id, index, signal) => api.getUser(id, { signal }))
 ```
 
+## Async debounce that understands promises
+
+```ts
+import { debounceAsync } from 'promisepilot'
+
+const search = debounceAsync(
+  (query: string, signal: AbortSignal) =>
+    fetch(`/search?q=${query}`, { signal }).then((r) => r.json()),
+  300,
+)
+
+input.oninput = async () => render(await search(input.value)) // stale responses never win
+```
+
+Every caller of a burst gets the result of its last call. When a newer request starts while an older
+one is still running, the older one is aborted and its callers get the newer result instead.
+
+## Only the latest result
+
+```ts
+import { latest } from 'promisepilot'
+
+const loadTab = latest((id: string, signal: AbortSignal) => api.getTab(id, { signal }))
+// switching tabs quickly aborts previous requests; their promises reject with AbortError
+```
+
+## Throttle and dedupe
+
+```ts
+import { dedupe, throttleAsync } from 'promisepilot/timing'
+
+// At most one save per second; calls in between share the next save's result.
+const save = throttleAsync((doc: Doc, signal: AbortSignal) => api.save(doc, { signal }), 1000)
+
+// Concurrent getUser('42') calls share one request; results are reused for 5 seconds.
+const getUser = dedupe((id: string) => api.getUser(id), { ttl: 5000 })
+```
+
 ## Composition
 
 Wrappers keep the function signature, so they nest in either order. The order decides what holds a
@@ -120,7 +158,7 @@ const res = await withTimeout((signal) => fetch(url, { signal }), 5000)
 
 ### `promisepilot`
 
-Everything below (retry and limiter), plus `sleep`, `withTimeout`, `anySignal`, `AbortError`, `TimeoutError`, `QueueClearedError`, `defaultClock` and the `Clock` type.
+Everything below (retry, limiter and timing), plus `sleep`, `withTimeout`, `anySignal`, `AbortError`, `TimeoutError`, `QueueClearedError`, `defaultClock` and the `Clock` type.
 
 #### `sleep(ms, opts?)`
 
@@ -216,12 +254,58 @@ Calls `fn(item, index, signal)` for every item of an `Iterable` or `AsyncIterabl
 - `stopOnError: false` processes every item and rejects with an `AggregateError` (errors in input order) if any call failed.
 - `opts.signal` cancels the same way and rejects with `AbortError`.
 
+### `promisepilot/timing`
+
+Exports `debounceAsync`, `throttleAsync`, `latest`, `dedupe`, `AbortError` and the `DebouncedFn`, `DebounceOptions`, `ThrottleOptions` and `DedupeOptions` types.
+
+`debounceAsync`, `throttleAsync` and `latest` call `fn(...args, signal)`: declare the `signal` as the last parameter of `fn` (name it `_signal` if you don't use it) so TypeScript can infer the arguments of the returned function. The signal aborts with `AbortError` when the invocation is superseded or cancelled.
+
+A newer invocation always **supersedes** one that is still running: its signal aborts and its result or error is ignored, so a stale result never resolves a caller.
+
+#### `debounceAsync(fn, wait, opts?)`
+
+Calls less than `wait` ms apart form a burst; the burst leads to one invocation of `fn`.
+
+| Option       | Default        | Meaning                                                                                                                                                              |
+| ------------ | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `leading`    | `false`        | Invoke on the first call of a burst.                                                                                                                                 |
+| `trailing`   | `true`         | Invoke with the last call's arguments when the burst ends (if a call is still waiting).                                                                              |
+| `maxWait`    | none           | Longest time a call waits for the trailing invocation while calls keep coming, ms.                                                                                   |
+| `superseded` | `'share'`      | `'share'`: superseded callers get the newer invocation's result. `'reject'`: they reject with `AbortError` at once (a waiting call as soon as a newer call arrives). |
+| `clock`      | `defaultClock` | Time source, for tests.                                                                                                                                              |
+
+With `trailing: false`, calls made during the burst don't invoke `fn`: they get the leading invocation's result (`'share'`) or reject with `AbortError` (`'reject'`).
+
+The returned function (`DebouncedFn`) also has:
+
+- `cancel()`: rejects every waiting caller and the callers of the running invocation with `AbortError`, and aborts its signal;
+- `flush()`: invokes waiting calls now and resolves with the result; with nothing waiting it resolves with the running invocation's result, or `undefined` when idle;
+- `pending`: `true` while a call waits for an invocation or an invocation runs.
+
+#### `throttleAsync(fn, interval, opts?)`
+
+Invocations start at least `interval` ms apart. With `leading` (default `true`) a call invokes at once when no invocation started in the last `interval` ms; calls in between wait, and with `trailing` (default `true`) the last one is invoked when the interval ends. Waiting callers share that invocation's result. Returns a `DebouncedFn`; options also take `clock`.
+
+#### `latest(fn)`
+
+Every call invokes `fn` at once and aborts the previous call's signal; the previous caller rejects with `AbortError` immediately, so only the latest call can resolve. `cancel()` aborts the running call.
+
+#### `dedupe(fn, opts?)`
+
+Calls with the same key that overlap share one call of `fn`. Errors are never cached: a failed call releases its key at once.
+
+| Option  | Default                | Meaning                                                                                                                              |
+| ------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `key`   | `JSON.stringify(args)` | `(...args) => string`. Pass your own when arguments are not plain JSON values.                                                       |
+| `ttl`   | `0`                    | Also reuse a successful result for `ttl` ms after it settled. `Infinity` keeps it forever (the cache then grows with every new key). |
+| `clock` | `defaultClock`         | Time source for `ttl`, for tests.                                                                                                    |
+
 ## Testing your code
 
 Pass your own `clock` and `random` to drive time and jitter without global fake timers:
 
 ```ts
-import { createLimiter, retry, type Clock } from 'promisepilot'
+import { createLimiter, debounceAsync, retry, type Clock } from 'promisepilot'
 
 const clock: Clock = {
   now: () => now,
@@ -230,6 +314,7 @@ const clock: Clock = {
 }
 await retry(fn, { clock, random: () => 0.5 })
 const limiter = createLimiter({ rate: { limit: 1, interval: 1000 }, clock })
+const search = debounceAsync(fetchResults, 300, { clock })
 ```
 
 A ready-made manual clock (`promisepilot/testing`) is planned.
@@ -244,6 +329,10 @@ A ready-made manual clock (`promisepilot/testing`) is planned.
 | `pLimit(4)(fn)`                                      | `createLimiter({ concurrency: 4 }).run(fn)`                              |
 | `new PQueue({ concurrency, intervalCap, interval })` | `createLimiter({ concurrency, rate: { limit: intervalCap, interval } })` |
 | `pMap(items, fn, { concurrency })`                   | `mapLimit(items, concurrency, fn)`                                       |
+| `debounce(asyncFn, 300)` (lodash)                    | `debounceAsync(asyncFn, 300)`                                            |
+| `pDebounce(fn, 300)`                                 | `debounceAsync(fn, 300)`                                                 |
+
+When moving a debounced function over, add a trailing `signal: AbortSignal` parameter to it (see [`promisepilot/timing`](#promisepilottiming)) and pass it to `fetch` so superseded requests are really cancelled.
 
 Note that p-queue's `interval` is a fixed window, while promisepilot's `rate` is a sliding window: it never lets more than `limit` starts into any `interval` ms, so the same settings may start some tasks a little later than p-queue around its window boundaries.
 

@@ -39,3 +39,24 @@
   is running (`onIdle`).
 - **Stop on error**: `mapLimit` mode (default) where the first failure rejects the result and
   cancels the rest.
+- **Invocation**: one call of the function wrapped by `debounceAsync`, `throttleAsync` or `latest`.
+  Many calls of the wrapper can lead to one invocation; its callers share its result.
+- **Burst**: calls of a debounced function less than `wait` ms apart. It ends `wait` ms after its
+  last call.
+- **Leading / trailing edge**: invoking on the first call of a burst or window (`leading`) or with
+  the last waiting call's arguments when it ends (`trailing`).
+- **Waiting call**: a call that has not been assigned to an invocation yet; `maxWait` bounds how
+  long it waits for a trailing invocation.
+- **Throttle window**: the `interval` ms that follow an invocation of a throttled function; no
+  other invocation starts inside it.
+- **Superseded**: an invocation is superseded when a newer one starts while it is still running
+  (its signal aborts, its result is ignored); a waiting call is superseded by a newer call. The
+  `superseded` option decides whether their callers share the newer result (`'share'`) or reject
+  with `AbortError` (`'reject'`).
+- **Dropped call**: a waiting call for which no invocation will run (`trailing: false`); it shares
+  the latest invocation's result (`'share'`) or rejects with `AbortError`.
+- **Stale result**: the result of a superseded invocation. It never resolves a caller.
+- **Dedupe key**: string that identifies identical `dedupe` calls (`JSON.stringify` of the
+  arguments by default). Concurrent calls with one key share one call of the function.
+- **TTL**: how long `dedupe` keeps reusing a successful result after it settled. Errors are never
+  kept.

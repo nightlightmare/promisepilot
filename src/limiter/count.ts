@@ -1,7 +1,6 @@
-/** Throws `RangeError: Invalid <what>`. */
-export const fail = (what: string): never => {
-  throw new RangeError(`Invalid ${what}`)
-}
+import { fail } from '../core/range'
+
+export { fail }
 
 /** Returns `n` if it is an integer ≥ 1 (or `Infinity` when allowed), else throws `RangeError`. */
 export const count = (n: number, what: string, infinite?: boolean): number =>

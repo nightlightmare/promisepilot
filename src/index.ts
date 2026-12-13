@@ -18,3 +18,13 @@ export {
   type LimiterOptions,
   type RunOptions,
 } from './limiter/index'
+export {
+  debounceAsync,
+  dedupe,
+  latest,
+  throttleAsync,
+  type DebouncedFn,
+  type DebounceOptions,
+  type DedupeOptions,
+  type ThrottleOptions,
+} from './timing/index'

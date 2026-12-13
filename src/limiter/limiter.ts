@@ -2,6 +2,7 @@ import { defaultClock, type Clock } from '../core/clock'
 import { QueueClearedError, toAbortError } from '../core/errors'
 import { onAbort } from '../core/signals'
 import { guard } from '../timeout'
+import { count, fail } from './count'
 import { pop, push, remove, type HeapNode } from './heap'
 import { createWindow } from './window'
 
@@ -61,13 +62,6 @@ const wake = (waiters: (() => void)[]): [] => {
   for (const resolve of waiters) resolve()
   return []
 }
-
-const fail = (what: string): never => {
-  throw new RangeError(`Invalid ${what}`)
-}
-
-const count = (n: number, what: string, infinite?: boolean): number =>
-  n >= 1 && (Number.isInteger(n) || (infinite && n === Infinity)) ? n : fail(what)
 
 /** Creates a queue that limits how many tasks run at once and how often they start. */
 export function createLimiter(opts: LimiterOptions = {}): Limiter {

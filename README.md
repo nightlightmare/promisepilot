@@ -283,7 +283,7 @@ Exports `createLimiter`, `mapLimit`, `QueueClearedError`, `AbortError` and the `
 
 Invalid values throw `RangeError`. The returned limiter has:
 
-- `run(fn, { priority, signal, key }?)`: queues `fn(signal)` and settles with its result. Higher `priority` starts first (default `0`); equal priorities keep insertion order. `fn` gets `signal`, or a never-aborting one if none is given. `key` is reserved for per-key limits and ignored for now.
+- `run(fn, { priority, signal }?)`: queues `fn(signal)` and settles with its result. Higher `priority` starts first (default `0`); equal priorities keep insertion order. `fn` gets `signal`, or a never-aborting one if none is given.
 - `wrap(fn, { priority }?)`: returns a function with the same signature that goes through `run`.
 - `pause()` / `resume()`: stop and restart starting queued tasks; running tasks are not affected.
 - `clear(reason?)`: rejects every queued task with `QueueClearedError` (`cause` is `reason`); running tasks are not affected.

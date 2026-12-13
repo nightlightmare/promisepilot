@@ -23,8 +23,6 @@ export interface RunOptions {
   priority?: number
   /** Aborting removes a queued task from the queue, or rejects a running one and aborts its signal. */
   signal?: AbortSignal
-  /** Reserved for per-key limits in a future version; ignored for now. */
-  key?: string
 }
 
 export interface Limiter {

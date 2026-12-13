@@ -83,7 +83,7 @@ interface LimiterOptions {
   clock?: Clock;
 }
 interface Limiter {
-  run<T>(fn: (signal: AbortSignal) => Promise<T>, opts?: { priority?: number; signal?: AbortSignal; key?: string }): Promise<T>; // `key` is reserved and ignored; removed with the token bucket (§10)
+  run<T>(fn: (signal: AbortSignal) => Promise<T>, opts?: { priority?: number; signal?: AbortSignal }): Promise<T>;
   wrap<A extends unknown[], T>(fn: (...args: A) => Promise<T>, opts?: { priority?: number }): (...args: A) => Promise<T>;
   pause(): void;
   resume(): void;

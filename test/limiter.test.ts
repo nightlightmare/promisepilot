@@ -1,7 +1,7 @@
 import * as fc from 'fast-check'
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { AbortError, QueueClearedError } from '../src/core/errors'
-import { createLimiter, type Limiter } from '../src/limiter/limiter'
+import { createLimiter, type Limiter, type RunOptions } from '../src/limiter/limiter'
 import { createTestClock, flush, settle } from './helpers/clock'
 
 /** Task the test settles by hand. */
@@ -163,6 +163,10 @@ describe('createLimiter: priority', () => {
     const limiter = createLimiter()
     expectTypeOf(limiter.run(async () => 1)).toEqualTypeOf<Promise<number>>()
     expectTypeOf(limiter.run).parameter(0).parameter(0).toEqualTypeOf<AbortSignal>()
+  })
+
+  it('has no `key` run option (per-key limits are createKeyedLimiter)', () => {
+    expectTypeOf<RunOptions>().toEqualTypeOf<{ priority?: number; signal?: AbortSignal }>()
   })
 })
 

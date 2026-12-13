@@ -29,7 +29,7 @@ export interface RetryOptions {
   totalTimeout?: number
   /** Whether to retry a failed attempt; on `false` the run rejects with that error as is. */
   shouldRetry?: (err: unknown, ctx: AttemptContext) => boolean | Promise<boolean>
-  /** Server-requested delay in ms, preferred over backoff. Default reads `Retry-After`. */
+  /** Requested delay in ms, preferred over backoff. Default reads `Retry-After` and `BreakerOpenError.retryAfter`. */
   retryAfter?: (err: unknown) => number | undefined
   /** Called before each pause. */
   onRetry?: (err: unknown, ctx: AttemptContext & { delay: number }) => void

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { TimeoutError } from '../src/core/errors'
 import { backoff, type BackoffOptions } from '../src/retry/backoff'
 import { retryOn } from '../src/retry/predicates'
+import { BreakerOpenError } from '../src/core/errors'
 import { parseRetryAfter, readRetryAfter } from '../src/retry/retry-after'
 
 const opts = (jitter: BackoffOptions['jitter']): BackoffOptions => ({
@@ -88,9 +89,9 @@ describe('Retry-After', () => {
     expect(parseRetryAfter(' 0 ', now)).toBe(0)
   })
 
-  it('parses an HTTP-date relative to now, never negative', () => {
+  it('parses an HTTP-date relative to now, negative when past', () => {
     expect(parseRetryAfter('Thu, 01 Jan 2026 00:00:30 GMT', now)).toBe(30_000)
-    expect(parseRetryAfter('Wed, 31 Dec 2025 23:59:00 GMT', now)).toBe(0)
+    expect(parseRetryAfter('Wed, 31 Dec 2025 23:59:00 GMT', now)).toBe(-60_000)
   })
 
   it('ignores missing and malformed values', () => {
@@ -108,6 +109,12 @@ describe('Retry-After', () => {
     for (const e of [undefined, null, 'x', 42, new Error('x'), { headers: null }]) {
       expect(readRetryAfter(e, now)).toBeUndefined()
     }
+  })
+  it('reads retryAfter from a BreakerOpenError; 0 means no hint', () => {
+    expect(readRetryAfter(new BreakerOpenError(1500), now)).toBe(1500)
+    expect(readRetryAfter(new BreakerOpenError(0), now)).toBeUndefined()
+    // Only our error: another error with a `retryAfter` field is not read.
+    expect(readRetryAfter({ retryAfter: 100 }, now)).toBeUndefined()
   })
 })
 

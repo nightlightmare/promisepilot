@@ -41,3 +41,17 @@ export const toAbortError = (signal: AbortSignal): AbortError | TimeoutError => 
     ? reason
     : new AbortError(undefined, { cause: reason })
 }
+
+/**
+ * Rejection reason for calls a circuit breaker refuses without running them. `retryAfter` is the
+ * time in ms until the breaker lets a trial call through: until half-open when it is open, `0`
+ * when it is half-open and every trial place is taken.
+ */
+export class BreakerOpenError extends Error {
+  override name = 'BreakerOpenError'
+  declare retryAfter: number
+  constructor(retryAfter: number) {
+    super('Breaker is open')
+    this.retryAfter = retryAfter
+  }
+}

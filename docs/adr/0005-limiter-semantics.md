@@ -1,0 +1,48 @@
+# 5. Limiter semantics the spec leaves open
+
+- Status: accepted
+- Date: 2026-12-13
+
+## Context
+
+Spec §4 lists the `Limiter` API and §5 fixes the data structures (sliding window of start times,
+binary heap with FIFO tie-break), but not how priorities, aborts, `clear` and the rate window behave
+in detail.
+
+## Decision
+
+- **Priority**: a higher number runs first; default `0`; any finite number is allowed. Equal
+  priorities run in insertion order.
+- **Starting**: a task starts synchronously inside `run()` when a slot is free, the limiter is not
+  paused and the rate allows it. Queued tasks start as soon as a slot frees up.
+- **Rate window**: a start at time `t` is allowed when fewer than `limit` starts happened in
+  `(t - interval, t]`, so in every half-open window `[s, s + interval)` there are at most `limit`
+  starts. Every start counts, including tasks that later fail or are aborted. When the window is
+  full, one timer (`clock.setTimeout`) fires when the oldest start leaves it. `clock` is only used
+  for the rate limit.
+- **Abort**:
+  - already aborted at `run()` → rejects with `AbortError`, never queued;
+  - aborted while queued → removed from the heap at once (`size` drops), rejects with `AbortError`;
+    it never held a slot, so no slot is lost;
+  - aborted while running → the `run()` promise rejects with `AbortError` at once, like every wait
+    in this package; the slot stays taken until `fn` itself settles, so `concurrency` bounds the
+    work that is really running.
+  - One abort listener per task covers both phases and is removed when the task settles or is
+    cleared (no listener leaks on long-lived signals).
+- **Signal passed to `fn`**: `opts.signal` itself, or a fresh never-aborting signal when none is
+  given (not a shared one, so user listeners cannot pile up on it).
+- **`clear(reason)`**: rejects every queued task with `QueueClearedError` (`message: 'Queue
+  cleared'`, `cause: reason`) and removes their abort listeners. Running tasks are not touched.
+- **`pause`/`autoStart: false`**: no new starts until `resume()`; running tasks are not touched.
+- **`onEmpty`** resolves when `size === 0`; **`onIdle`** when `size === 0 && pending === 0`. Both
+  resolve at once if that already holds. A paused limiter with queued tasks is not idle.
+- **`key`** in `run` options is accepted but ignored; it is reserved for per-key limits (§10).
+- **Validation**: `concurrency` (options and `setConcurrency`) must be an integer ≥ 1 or
+  `Infinity`; `rate.limit` an integer ≥ 1; `rate.interval` a finite number > 0. Anything else
+  throws `RangeError`. Lowering `concurrency` never stops running tasks.
+- The options type of `run` is exported as `RunOptions` (§4 writes it inline).
+
+## Consequences
+
+The §4 signatures are unchanged. Aborting reacts immediately for the caller, while the limits keep
+counting the work that is actually in flight.

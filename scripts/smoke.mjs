@@ -24,6 +24,11 @@ const checkRetry = async (m) => {
     m.retry(() => Promise.reject(new Error('x')), { retries: 0 }),
     m.RetryError,
   )
+  const declined = new Error('not retryable')
+  await assert.rejects(
+    m.retry(() => Promise.reject(declined), { shouldRetry: () => false }),
+    (error) => error === declined,
+  )
   assert.equal(m.retryOn.status()({ status: 503 }), true)
   assert.equal(typeof m.retryable(async () => 1), 'function')
 }

@@ -77,14 +77,18 @@ export function retry<T>(
         elapsed: clock.now() - start,
       })
       try {
+        // Without `attemptTimeout` the attempt needs no guard of its own: the run's guard already
+        // rejects as soon as `run` aborts, and a late result of `fn` is then ignored.
         // oxlint-disable-next-line no-await-in-loop -- attempts are sequential
-        return await guard(
-          (s) => fn({ ...ctx(), signal: s }),
-          attemptTimeout,
-          run,
-          clock,
-          'attemptTimeout exceeded',
-        )
+        return await (attemptTimeout === undefined
+          ? fn({ ...ctx(), signal: run })
+          : guard(
+              (s) => fn({ ...ctx(), signal: s }),
+              attemptTimeout,
+              run,
+              clock,
+              'attemptTimeout exceeded',
+            ))
       } catch (error) {
         if (run.aborted || error instanceof StopRetry) throw error
         attempts.push({ error, at: clock.now() })
@@ -108,7 +112,10 @@ export function retry<T>(
       }
     }
   }
-  return guard(loop, totalTimeout, signal, clock, 'totalTimeout exceeded')
+  // Nothing can abort the run without `signal` and `totalTimeout`: skip the guard's listeners.
+  return signal || totalTimeout !== undefined
+    ? guard(loop, totalTimeout, signal, clock, 'totalTimeout exceeded')
+    : loop(new AbortController().signal)
 }
 
 /** Wraps `fn` so that every call is retried with `opts`. The signature is kept. */

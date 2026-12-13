@@ -2,13 +2,13 @@
 
 > Retry, rate limiting, concurrency, async debounce and timeouts with one coherent, AbortSignal-first API. Zero dependencies.
 
-## 1. Название и уникальность
+## 1. Name and uniqueness
 
-- **npm:** `promisepilot` свободно (проверено 23.10.2026); `promise-pilot` и `promise_pilot` тоже свободны, поэтому конфликта по правилу похожих имён нет.
-- **PyPI:** `promisepilot` свободно (см. раздел 9 о целесообразности порта).
-- Смысл названия: «пилот для промисов», который управляет тем, когда, сколько раз и сколько параллельно выполнять асинхронные операции.
+- **npm:** `promisepilot` is available (checked 23.10.2026); `promise-pilot` and `promise_pilot` are available too, so there is no conflict under the similar-names rule.
+- **PyPI:** `promisepilot` is available (see section 9 on whether a port is worth it).
+- Meaning of the name: a "pilot for promises" that controls when, how many times and how many in parallel asynchronous operations run.
 
-## 2. Описания для публикации
+## 2. Publication descriptions
 
 **npm `description`:**
 `Retry with backoff, rate limiter, concurrency queue, async debounce/throttle, timeouts. AbortSignal-first, zero deps, TS.`
@@ -18,25 +18,25 @@
 
 **Keywords:** `retry`, `backoff`, `exponential-backoff`, `rate-limit`, `throttle`, `debounce`, `concurrency`, `queue`, `p-limit`, `timeout`, `abort`, `abortsignal`, `promise`, `async`.
 
-## 3. Полное описание пакета
+## 3. Full package description
 
-### Проблема
+### Problem
 
-В типичном проекте одновременно живут `p-retry`, `p-limit`, `p-queue`, `p-throttle`, `lodash.debounce` и самописные `sleep`/`withTimeout`. У них разные соглашения об отмене. Часть не поддерживает `AbortSignal`, часть оставляет обработчики `abort` на сигнале (утечка памяти в долгоживущих приложениях). Плюс классическая гонка: `lodash.debounce` не знает о промисах, поэтому ответ на старый поисковый запрос перезаписывает новый. Комбинировать их неудобно: ретраи внутри лимитера занимают слот на время ожидания backoff.
+A typical project has `p-retry`, `p-limit`, `p-queue`, `p-throttle`, `lodash.debounce` and hand-written `sleep`/`withTimeout` living side by side. They follow different cancellation conventions. Some do not support `AbortSignal`, some leave `abort` listeners on the signal (a memory leak in long-lived applications). On top of that there is the classic race: `lodash.debounce` knows nothing about promises, so the response to an old search query overwrites the new one. Combining them is awkward: retries inside a limiter hold a slot while waiting for backoff.
 
-### Решение
+### Solution
 
-Набор примитивов, построенных на одних принципах:
+A set of primitives built on the same principles:
 
-1. **Отмена через `AbortSignal` везде.** Каждая функция принимает `signal`, любое ожидание (backoff, очередь, таймаут) прерывается мгновенно, обработчики снимаются.
-2. **Композиция.** Примитивы оборачивают функции и возвращают функции с той же сигнатурой, поэтому вкладываются друг в друга в любом порядке.
-3. **Предсказуемые ошибки.** Типизированные классы `AbortError`, `TimeoutError`, `RetryError` (содержит все попытки), `QueueClearedError`.
-4. **Детерминированное тестирование.** Время и случайность инъецируются (`clock`, `random`), поэтому пользователи могут тестировать свой код без моков глобалей.
+1. **Cancellation through `AbortSignal` everywhere.** Every function accepts a `signal`; any wait (backoff, queue, timeout) is interrupted immediately and listeners are removed.
+2. **Composition.** Primitives wrap functions and return functions with the same signature, so they nest inside each other in any order.
+3. **Predictable errors.** Typed classes `AbortError`, `TimeoutError`, `RetryError` (holds all attempts), `QueueClearedError`.
+4. **Deterministic testing.** Time and randomness are injected (`clock`, `random`), so users can test their own code without mocking globals.
 
 ## 4. API
 
 ```ts
-// ---------- Базовые ----------
+// ---------- Basics ----------
 function sleep(ms: number, opts?: { signal?: AbortSignal }): Promise<void>;
 
 function withTimeout<T>(
@@ -44,19 +44,19 @@ function withTimeout<T>(
   ms: number,
   opts?: { signal?: AbortSignal; message?: string }
 ): Promise<T>;
-// Если передана функция, она получает signal, который абортится по таймауту, и операция реально отменяется.
+// If a function is passed, it receives a signal that is aborted on timeout, so the operation is actually cancelled.
 
 // ---------- Retry ----------
 interface RetryOptions {
-  retries?: number;                    // по умолчанию 3 (итого до 4 попыток)
-  minDelay?: number;                   // мс, по умолчанию 200
-  maxDelay?: number;                   // мс, по умолчанию 30_000
-  factor?: number;                     // по умолчанию 2
-  jitter?: 'full' | 'equal' | 'decorrelated' | 'none'; // по умолчанию 'full'
-  attemptTimeout?: number;             // таймаут одной попытки
-  totalTimeout?: number;               // общий бюджет времени
+  retries?: number;                    // default 3 (up to 4 attempts in total)
+  minDelay?: number;                   // ms, default 200
+  maxDelay?: number;                   // ms, default 30_000
+  factor?: number;                     // default 2
+  jitter?: 'full' | 'equal' | 'decorrelated' | 'none'; // default 'full'
+  attemptTimeout?: number;             // timeout of a single attempt
+  totalTimeout?: number;               // overall time budget
   shouldRetry?: (err: unknown, ctx: AttemptContext) => boolean | Promise<boolean>;
-  retryAfter?: (err: unknown) => number | undefined; // мс; по умолчанию читает Retry-After из Response/ошибок fetch
+  retryAfter?: (err: unknown) => number | undefined; // ms; by default reads Retry-After from a Response/fetch errors
   onRetry?: (err: unknown, ctx: AttemptContext & { delay: number }) => void;
   signal?: AbortSignal;
 }
@@ -66,20 +66,20 @@ function retry<T>(fn: (ctx: AttemptContext & { signal: AbortSignal }) => Promise
 function retryable<A extends unknown[], T>(fn: (...args: A) => Promise<T>, opts?: RetryOptions): (...args: A) => Promise<T>;
 
 class RetryError extends Error { attempts: { error: unknown; at: number }[] }
-class StopRetry extends Error {}  // бросить внутри fn, чтобы прекратить ретраи немедленно
+class StopRetry extends Error {}  // throw inside fn to stop retrying immediately
 
-// Готовые предикаты
+// Ready-made predicates
 const retryOn: {
-  network(): (err: unknown) => boolean;                 // TypeError fetch, ECONNRESET, ETIMEDOUT…
-  status(...codes: number[]): (err: unknown) => boolean; // по умолчанию 408, 425, 429, 500, 502, 503, 504
+  network(): (err: unknown) => boolean;                 // fetch TypeError, ECONNRESET, ETIMEDOUT…
+  status(...codes: number[]): (err: unknown) => boolean; // default 408, 425, 429, 500, 502, 503, 504
   any(...preds: Array<(e: unknown) => boolean>): (err: unknown) => boolean;
 };
 
 // ---------- Limiter ----------
 interface LimiterOptions {
-  concurrency?: number;                         // по умолчанию Infinity
-  rate?: { limit: number; interval: number };   // например, 10 запросов за 1000 мс, скользящее окно
-  autoStart?: boolean;                          // по умолчанию true
+  concurrency?: number;                         // default Infinity
+  rate?: { limit: number; interval: number };   // e.g. 10 requests per 1000 ms, sliding window
+  autoStart?: boolean;                          // default true
   clock?: Clock;
 }
 interface Limiter {
@@ -87,26 +87,26 @@ interface Limiter {
   wrap<A extends unknown[], T>(fn: (...args: A) => Promise<T>, opts?: { priority?: number }): (...args: A) => Promise<T>;
   pause(): void;
   resume(): void;
-  clear(reason?: unknown): void;     // отклоняет ожидающие задачи с QueueClearedError
+  clear(reason?: unknown): void;     // rejects pending tasks with QueueClearedError
   onIdle(): Promise<void>;
   onEmpty(): Promise<void>;
-  readonly size: number;             // ожидают
-  readonly pending: number;          // выполняются
+  readonly size: number;             // waiting
+  readonly pending: number;          // running
   setConcurrency(n: number): void;
 }
 function createLimiter(opts?: LimiterOptions): Limiter;
 
-// Параллельный map с лимитом
+// Parallel map with a limit
 function mapLimit<I, O>(items: Iterable<I> | AsyncIterable<I>, limit: number,
   fn: (item: I, index: number, signal: AbortSignal) => Promise<O>,
   opts?: { signal?: AbortSignal; stopOnError?: boolean }): Promise<O[]>;
 
 // ---------- Debounce / throttle / latest ----------
 interface DebounceOptions {
-  leading?: boolean;          // по умолчанию false
-  trailing?: boolean;         // по умолчанию true
+  leading?: boolean;          // default false
+  trailing?: boolean;         // default true
   maxWait?: number;
-  superseded?: 'share' | 'reject'; // share: все вызывающие получают результат последнего; reject: старые получают AbortError
+  superseded?: 'share' | 'reject'; // share: all callers get the result of the last call; reject: older callers get AbortError
 }
 type DebouncedFn<A extends unknown[], T> = ((...args: A) => Promise<T>) & {
   cancel(): void; flush(): Promise<T | undefined>; readonly pending: boolean;
@@ -118,19 +118,19 @@ function throttleAsync<A extends unknown[], T>(
   fn: (...args: [...A, AbortSignal]) => Promise<T>, interval: number,
   opts?: { leading?: boolean; trailing?: boolean }): DebouncedFn<A, T>;
 
-// Аналог switchMap: новый вызов абортит предыдущий, в результат попадает только последний
+// Like switchMap: a new call aborts the previous one, and only the last one makes it into the result
 function latest<A extends unknown[], T>(fn: (...args: [...A, AbortSignal]) => Promise<T>):
   ((...args: A) => Promise<T>) & { cancel(): void };
 
-// Дедупликация одновременных одинаковых вызовов
+// Deduplication of concurrent identical calls
 function dedupe<A extends unknown[], T>(fn: (...args: A) => Promise<T>,
   opts?: { key?: (...args: A) => string; ttl?: number }): (...args: A) => Promise<T>;
 
-// ---------- Утилиты сигналов ----------
+// ---------- Signal utilities ----------
 function anySignal(...signals: (AbortSignal | undefined)[]): { signal: AbortSignal; dispose(): void };
 ```
 
-### Пример композиции
+### Composition example
 
 ```ts
 const limiter = createLimiter({ concurrency: 4, rate: { limit: 10, interval: 1000 } });
@@ -140,9 +140,9 @@ const fetchUser = limiter.wrap(
 );
 ```
 
-Слот лимитера держится на время всех ретраев. Если нужно освобождать слот во время backoff, используется обратный порядок: `retryable(limiter.wrap(...))`. Обе схемы описаны в README.
+The limiter slot is held for the duration of all retries. If the slot should be freed during backoff, use the reverse order: `retryable(limiter.wrap(...))`. Both setups are described in the README.
 
-## 5. Архитектура
+## 5. Architecture
 
 ```
 promisepilot/
@@ -150,17 +150,17 @@ promisepilot/
 │  ├─ core/
 │  │  ├─ clock.ts          # Clock { now(), setTimeout(), clearTimeout() }, defaultClock
 │  │  ├─ errors.ts         # AbortError, TimeoutError, RetryError, StopRetry, QueueClearedError
-│  │  ├─ signals.ts        # anySignal (с fallback, если нет AbortSignal.any), throwIfAborted, onAbort с dispose
+│  │  ├─ signals.ts        # anySignal (with a fallback when AbortSignal.any is missing), throwIfAborted, onAbort with dispose
 │  │  └─ sleep.ts
 │  ├─ timeout.ts
 │  ├─ retry/
-│  │  ├─ backoff.ts        # чистые функции расчёта задержки, random инъецируется
+│  │  ├─ backoff.ts        # pure delay calculation functions, random is injected
 │  │  ├─ predicates.ts     # retryOn.*
-│  │  ├─ retry-after.ts    # парсинг заголовка: секунды и HTTP-date
+│  │  ├─ retry-after.ts    # header parsing: seconds and HTTP-date
 │  │  └─ retry.ts
 │  ├─ limiter/
-│  │  ├─ heap.ts           # приоритетная очередь (бинарная куча, стабильная по порядку вставки)
-│  │  ├─ window.ts         # скользящее окно для rate limit (кольцевой буфер меток времени)
+│  │  ├─ heap.ts           # priority queue (binary heap, stable by insertion order)
+│  │  ├─ window.ts         # sliding window for rate limit (ring buffer of timestamps)
 │  │  ├─ limiter.ts
 │  │  └─ map-limit.ts
 │  ├─ timing/
@@ -172,68 +172,68 @@ promisepilot/
 └─ package.json            # exports: ".", "./retry", "./limiter", "./timing"
 ```
 
-**Ключевые решения:**
+**Key decisions:**
 
-- **Управление обработчиками.** Каждое подписывание на `abort` возвращает `dispose`, который вызывается в `finally`. Это главное отличие от многих аналогов, где обработчики копятся на долгоживущем сигнале.
-- **`AbortSignal.any`** используется, если доступен (Node 20.3+, современные браузеры). Иначе работает собственная реализация с корректной очисткой. Во всех поддерживаемых версиях Node (20+) он есть, так что fallback нужен для старых браузеров (до Chrome 116, Safari 17.4, Firefox 124).
-- **Rate limit** реализован скользящим окном по меткам времени, а не token bucket. Так поведение предсказуемо и совпадает с тем, как лимиты описывают API («не более N за интервал»). Token bucket появится как опция в будущей версии.
-- **Приоритеты** реализованы бинарной кучей, при равном приоритете соблюдается FIFO (счётчик вставки как вторичный ключ).
-- **Clock-инъекция** позволяет тестировать без глобальных fake timers и даёт пользователям тот же инструмент.
-- **Без Node API:** работает в браузере, Deno, Bun, Workers.
-- **Бюджет размера** (min+gzip): весь пакет ≤ 4,5 КБ (было 3,5 КБ, изменено в ADR 8); `retry` ≤ 1,2 КБ, `createLimiter` ≤ 1,2 КБ. Бюджет модуля относится к типичному импорту (например, `import { retry } from 'promisepilot/retry'`); подпуть, импортированный целиком (с `retryOn`, `mapLimit`, классами ошибок), имеет свой отдельный лимит в `size-limit`.
+- **Listener management.** Every `abort` subscription returns a `dispose`, which is called in `finally`. This is the main difference from many alternatives, where listeners pile up on a long-lived signal.
+- **`AbortSignal.any`** is used when available (Node 20.3+, modern browsers). Otherwise a custom implementation with proper cleanup is used. All supported Node versions (20+) have it, so the fallback is needed for older browsers (before Chrome 116, Safari 17.4, Firefox 124).
+- **Rate limit** is implemented as a sliding window over timestamps, not a token bucket. This keeps the behavior predictable and matches how APIs describe their limits ("no more than N per interval"). A token bucket will arrive as an option in a future version.
+- **Priorities** are implemented with a binary heap; FIFO order is kept for equal priority (an insertion counter as the secondary key).
+- **Clock injection** allows testing without global fake timers and gives users the same tool.
+- **No Node APIs:** works in the browser, Deno, Bun, Workers.
+- **Size budget** (min+gzip): the whole package ≤ 4.5 kB (was 3.5 kB, changed in ADR 8); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.2 kB. A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
 
-## 6. Тест-план
+## 6. Test plan
 
 ### 6.1 Unit
 
-- **`sleep`/`withTimeout`:** резолв по времени; abort до старта, во время и после; таймаут абортит сигнал, переданный в функцию; исходная ошибка задачи пробрасывается без обёртки.
-- **backoff:** таблица ожидаемых задержек для каждой стратегии jitter при фиксированном `random`; ограничение `maxDelay`; отсутствие переполнения при `attempt = 1000`.
+- **`sleep`/`withTimeout`:** resolves on time; abort before start, during and after; the timeout aborts the signal passed to the function; the task's original error is rethrown unwrapped.
+- **backoff:** a table of expected delays for each jitter strategy with a fixed `random`; the `maxDelay` cap; no overflow at `attempt = 1000`.
 - **retry:**
-  - успех с первой попытки (`onRetry` не вызван);
-  - успех на N-й попытке;
-  - исчерпание: `RetryError.attempts.length === retries + 1`;
-  - `StopRetry` прекращает ретраи сразу;
-  - асинхронный `shouldRetry`;
-  - `Retry-After` в секундах и в формате HTTP-date приоритетнее backoff, но ограничен `maxDelay`;
-  - `totalTimeout` прерывает во время backoff;
-  - abort во время попытки и во время паузы.
+  - success on the first attempt (`onRetry` not called);
+  - success on the N-th attempt;
+  - exhaustion: `RetryError.attempts.length === retries + 1`;
+  - `StopRetry` stops retrying immediately;
+  - async `shouldRetry`;
+  - `Retry-After` in seconds and in HTTP-date format takes precedence over backoff but is capped by `maxDelay`;
+  - `totalTimeout` interrupts during backoff;
+  - abort during an attempt and during a pause.
 - **limiter:**
-  - число одновременно выполняемых задач никогда не превышает `concurrency`;
-  - rate: в любом окне длиной `interval` стартов не больше `limit`;
-  - порядок по приоритету, FIFO при равных;
-  - `pause`/`resume`, `clear` отклоняет ожидающих, но не трогает выполняющиеся;
-  - `setConcurrency` на лету;
-  - `onIdle` и `onEmpty`;
-  - abort задачи в очереди удаляет её из очереди, слот не теряется.
+  - the number of concurrently running tasks never exceeds `concurrency`;
+  - rate: in any window of length `interval` there are at most `limit` starts;
+  - priority order, FIFO for equal priorities;
+  - `pause`/`resume`; `clear` rejects waiting tasks but does not touch running ones;
+  - `setConcurrency` on the fly;
+  - `onIdle` and `onEmpty`;
+  - aborting a queued task removes it from the queue, and no slot is lost.
 - **debounce/throttle/latest/dedupe:**
-  - только последний вызов исполняется;
-  - режимы `share` и `reject` для superseded;
+  - only the last call is executed;
+  - `share` and `reject` modes for superseded calls;
   - `leading` + `trailing`, `maxWait`, `flush`, `cancel`;
-  - `latest` абортит предыдущий сигнал, устаревший результат никогда не резолвится как актуальный;
-  - `dedupe` объединяет одновременные вызовы, ошибка не кэшируется.
+  - `latest` aborts the previous signal, and a stale result never resolves as the current one;
+  - `dedupe` joins concurrent calls, and errors are not cached.
 
 ### 6.2 Property-based (fast-check)
 
-- Генерируются случайные расписания задач (длительности, приоритеты, моменты abort) для limiter. Инварианты: concurrency и rate никогда не нарушены, каждая задача завершается ровно одним исходом, `size + pending` сходится к 0.
-- Для `latest` при случайных последовательностях вызовов и времён ответа итоговое значение всегда соответствует последнему вызову.
+- Random task schedules (durations, priorities, abort moments) are generated for the limiter. Invariants: concurrency and rate are never violated, every task settles with exactly one outcome, `size + pending` converges to 0.
+- For `latest`, with random sequences of calls and response times, the final value always corresponds to the last call.
 
-### 6.3 Утечки и надёжность
+### 6.3 Leaks and reliability
 
-- Тест утечки обработчиков: оборачиваем `AbortSignal.prototype.addEventListener` и `removeEventListener` счётчиком, выполняем 10 000 операций с одним долгоживущим сигналом, разница должна быть 0.
-- Тест на unhandled rejections: глобальный обработчик `unhandledRejection` проваливает тест. Покрываются все пути отмены.
-- Тест памяти (Node, `--expose-gc`): после 100 000 задач через limiter heap возвращается к исходному уровню ±5 %.
+- Listener leak test: wrap `AbortSignal.prototype.addEventListener` and `removeEventListener` with a counter, run 10 000 operations with one long-lived signal; the difference must be 0.
+- Unhandled rejections test: a global `unhandledRejection` handler fails the test. All cancellation paths are covered.
+- Memory test (Node, `--expose-gc`): after 100 000 tasks through the limiter, the heap returns to its initial level ±5 %.
 
-### 6.4 Совместимость и CI
+### 6.4 Compatibility and CI
 
-- Vitest на Node 22/24, smoke-тест `dist` на Node 20, Bun и Deno, браузеры через Vitest browser mode. Fallback `anySignal` проверяется юнит-тестом с подменой `AbortSignal.any`.
-- Типы: `expectTypeOf` проверяет вывод типов аргументов и результатов в `wrap`, `retryable`, `debounceAsync`.
+- Vitest on Node 22/24, a `dist` smoke test on Node 20, Bun and Deno, browsers via Vitest browser mode. The `anySignal` fallback is checked by a unit test that replaces `AbortSignal.any`.
+- Types: `expectTypeOf` checks inference of argument and result types in `wrap`, `retryable`, `debounceAsync`.
 - `publint`, `attw`, `size-limit`.
 
-### 6.5 Бенчмарки
+### 6.5 Benchmarks
 
-Throughput limiter против `p-limit` и `p-queue` на 100 000 микрозадач; накладные расходы `retry` без ошибок против прямого вызова. Цель: накладные расходы не больше, чем у `p-queue`.
+Limiter throughput against `p-limit` and `p-queue` on 100 000 micro-tasks; overhead of `retry` without errors against a direct call. Goal: overhead no higher than `p-queue`'s.
 
-## 7. README для GitHub
+## 7. README for GitHub
 
 ````markdown
 # 🧭 promisepilot
@@ -347,7 +347,7 @@ Full reference: [docs/api.md](https://github.com/yourname/promisepilot/blob/main
 MIT © Your Name
 ````
 
-## 8. Особенности для npm
+## 8. npm specifics
 
 ```json
 {
@@ -365,13 +365,13 @@ MIT © Your Name
 }
 ```
 
-Ключевые слова `p-limit` и `p-retry` помогают поиску при миграции. Это допустимая практика, но в README пакет не должен выдавать себя за них.
+The `p-limit` and `p-retry` keywords help people find the package when migrating. This is acceptable practice, but the README must not present the package as either of them.
 
 ## 9. PyPI
 
-Прямой порт **не рекомендуется** как первый шаг: в Python ниша плотно занята (`tenacity` для ретраев, `aiolimiter` для rate limit, `asyncio.Semaphore`, `anyio`), и отличие будет слабым. Имя `promisepilot` на PyPI свободно, но слово *promise* для Python-аудитории неестественно.
+A direct port is **not recommended** as a first step: in Python the niche is crowded (`tenacity` for retries, `aiolimiter` for rate limiting, `asyncio.Semaphore`, `anyio`), and the difference would be weak. The name `promisepilot` is available on PyPI, but the word *promise* feels unnatural to a Python audience.
 
-Если порт всё же нужен, лучше выпустить его под отдельным именем, сфокусированным на единственной дыре в экосистеме: async debounce/throttle/latest для asyncio. Готовое описание на этот случай:
+If a port is needed after all, it is better to release it under a separate name focused on the one gap in the ecosystem: async debounce/throttle/latest for asyncio. A ready-made description for that case:
 
 **PyPI summary:** `Debounce, throttle and latest-only for asyncio coroutines, with cancellation that actually cancels.`
 
@@ -399,37 +399,37 @@ async def load_tab(tab_id: str):
 MIT © Your Name
 ````
 
-## 10. План расширения
+## 10. Roadmap
 
-### Этап 1: MVP (v0.1–v0.4)
+### Stage 1: MVP (v0.1–v0.4)
 
 1. **v0.1:** `sleep`, `withTimeout`, `retry`, `retryable`, `retryOn`, `anySignal`.
-2. **v0.2:** `createLimiter` (concurrency, rate, приоритеты), `mapLimit`.
+2. **v0.2:** `createLimiter` (concurrency, rate, priorities), `mapLimit`.
 3. **v0.3:** `debounceAsync`, `throttleAsync`, `latest`, `dedupe`.
-4. **v0.4:** `promisepilot/testing` (ручной clock), гайд миграции с p-*.
+4. **v0.4:** `promisepilot/testing` (manual clock), a migration guide from p-*.
 
-### Этап 2: углубление
+### Stage 2: going deeper
 
-- **Circuit breaker** (`createBreaker({ failureThreshold, resetTimeout, halfOpenMax })`) с состояниями closed/open/half-open и событиями. Естественное дополнение к retry, часто пишется вручную.
-- **Limiter по ключам:** `run(fn, { key: userId })` с отдельными лимитами на ключ и LRU-очисткой неактивных ключей. Нужен для мульти-тенантных бэкендов и лимитов «на пользователя».
-- **Token bucket** как альтернативная стратегия rate limit (`rate: { strategy: 'bucket', capacity, refillPerSec }`) для burst-нагрузки.
-- **Адаптивная concurrency** (AIMD, как в TCP): лимитер сам уменьшает параллельность при росте ошибок 429/503 и увеличивает при успехах. Уникальная фича, которой нет у популярных аналогов.
-- **Hedged requests:** если первый запрос не ответил за p95, отправить дубль, взять первый ответ и отменить второй.
-- **Батчинг (DataLoader-подобный):** `batch(fn, { maxSize, maxWait })` собирает вызовы за окно в один запрос и раздаёт результаты.
+- **Circuit breaker** (`createBreaker({ failureThreshold, resetTimeout, halfOpenMax })`) with closed/open/half-open states and events. A natural complement to retry that is often written by hand.
+- **Per-key limiter:** `run(fn, { key: userId })` with separate limits per key and LRU eviction of inactive keys. Needed for multi-tenant backends and "per user" limits.
+- **Token bucket** as an alternative rate limit strategy (`rate: { strategy: 'bucket', capacity, refillPerSec }`) for bursty load.
+- **Adaptive concurrency** (AIMD, as in TCP): the limiter lowers its parallelism by itself when 429/503 errors grow and raises it on success. A unique feature that popular alternatives lack.
+- **Hedged requests:** if the first request has not answered within p95, send a duplicate, take the first response and cancel the other one.
+- **Batching (DataLoader-like):** `batch(fn, { maxSize, maxWait })` collects calls within a window into one request and hands out the results.
 
-### Этап 3: интеграции
+### Stage 3: integrations
 
-- **`promisepilot/fetch`:** `createFetch({ retry, limiter, timeout, dedupe })` возвращает обёрнутый `fetch` с готовыми политиками. Это самый частый сценарий, станет главным примером в README.
-- **Распределённый rate limit:** интерфейс `RateStore` (`increment(key, window)`) и отдельные пакеты `@promisepilot/redis`, `@promisepilot/upstash` для бэкендов с несколькими инстансами. Ядро остаётся без зависимостей.
-- **Наблюдаемость:** хуки `onEvent` в формате, совместимом с OpenTelemetry (attempt, wait, start, finish), и опциональный `@promisepilot/otel`.
-- **React-хуки** в отдельном пакете `@promisepilot/react`: `useDebouncedAsync`, `useLatest` с автоматическим abort при размонтировании.
+- **`promisepilot/fetch`:** `createFetch({ retry, limiter, timeout, dedupe })` returns a wrapped `fetch` with ready-made policies. This is the most common scenario and will become the main example in the README.
+- **Distributed rate limit:** a `RateStore` interface (`increment(key, window)`) and separate packages `@promisepilot/redis`, `@promisepilot/upstash` for backends with multiple instances. The core stays dependency-free.
+- **Observability:** `onEvent` hooks in an OpenTelemetry-compatible format (attempt, wait, start, finish), and an optional `@promisepilot/otel`.
+- **React hooks** in a separate package `@promisepilot/react`: `useDebouncedAsync`, `useLatest` with automatic abort on unmount.
 
-### Этап 4: продвижение
+### Stage 4: promotion
 
-- Статья «Почему ваш debounce возвращает старые результаты» с интерактивной демонстрацией гонки.
-- Сравнительная таблица с p-* и bottleneck (размер, отмена, утечки, композиция) с воспроизводимыми бенчмарками в репозитории.
-- Codemod (`npx promisepilot-migrate`) на jscodeshift для автоматической замены `p-retry` и `p-limit`.
+- An article "Why your debounce returns stale results" with an interactive demo of the race.
+- A comparison table with p-* and bottleneck (size, cancellation, leaks, composition) with reproducible benchmarks in the repository.
+- A codemod (`npx promisepilot-migrate`) on jscodeshift to replace `p-retry` and `p-limit` automatically.
 
-### Метрики
+### Metrics
 
-Загрузки в неделю, число зависимых пакетов, issues с багами отмены и утечек (цель: ноль открытых), размер бандла не растёт выше бюджета.
+Weekly downloads, number of dependent packages, issues about cancellation and leak bugs (goal: zero open), bundle size does not grow above the budget.

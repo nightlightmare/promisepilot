@@ -142,7 +142,7 @@ const fetchUser = limiter.wrap(
 
 The limiter slot is held for the duration of all retries. If the slot should be freed during backoff, use the reverse order: `retryable(limiter.wrap(...))`. Both setups are described in the README.
 
-## 5. Архитектура
+## 5. Architecture
 
 ```
 promisepilot/
@@ -150,17 +150,17 @@ promisepilot/
 │  ├─ core/
 │  │  ├─ clock.ts          # Clock { now(), setTimeout(), clearTimeout() }, defaultClock
 │  │  ├─ errors.ts         # AbortError, TimeoutError, RetryError, StopRetry, QueueClearedError
-│  │  ├─ signals.ts        # anySignal (с fallback, если нет AbortSignal.any), throwIfAborted, onAbort с dispose
+│  │  ├─ signals.ts        # anySignal (with a fallback when AbortSignal.any is missing), throwIfAborted, onAbort with dispose
 │  │  └─ sleep.ts
 │  ├─ timeout.ts
 │  ├─ retry/
-│  │  ├─ backoff.ts        # чистые функции расчёта задержки, random инъецируется
+│  │  ├─ backoff.ts        # pure delay calculation functions, random is injected
 │  │  ├─ predicates.ts     # retryOn.*
-│  │  ├─ retry-after.ts    # парсинг заголовка: секунды и HTTP-date
+│  │  ├─ retry-after.ts    # header parsing: seconds and HTTP-date
 │  │  └─ retry.ts
 │  ├─ limiter/
-│  │  ├─ heap.ts           # приоритетная очередь (бинарная куча, стабильная по порядку вставки)
-│  │  ├─ window.ts         # скользящее окно для rate limit (кольцевой буфер меток времени)
+│  │  ├─ heap.ts           # priority queue (binary heap, stable by insertion order)
+│  │  ├─ window.ts         # sliding window for rate limit (ring buffer of timestamps)
 │  │  ├─ limiter.ts
 │  │  └─ map-limit.ts
 │  ├─ timing/
@@ -172,17 +172,17 @@ promisepilot/
 └─ package.json            # exports: ".", "./retry", "./limiter", "./timing"
 ```
 
-**Ключевые решения:**
+**Key decisions:**
 
-- **Управление обработчиками.** Каждое подписывание на `abort` возвращает `dispose`, который вызывается в `finally`. Это главное отличие от многих аналогов, где обработчики копятся на долгоживущем сигнале.
-- **`AbortSignal.any`** используется, если доступен (Node 20.3+, современные браузеры). Иначе работает собственная реализация с корректной очисткой. Во всех поддерживаемых версиях Node (20+) он есть, так что fallback нужен для старых браузеров (до Chrome 116, Safari 17.4, Firefox 124).
-- **Rate limit** реализован скользящим окном по меткам времени, а не token bucket. Так поведение предсказуемо и совпадает с тем, как лимиты описывают API («не более N за интервал»). Token bucket появится как опция в будущей версии.
-- **Приоритеты** реализованы бинарной кучей, при равном приоритете соблюдается FIFO (счётчик вставки как вторичный ключ).
-- **Clock-инъекция** позволяет тестировать без глобальных fake timers и даёт пользователям тот же инструмент.
-- **Без Node API:** работает в браузере, Deno, Bun, Workers.
-- **Бюджет размера** (min+gzip): весь пакет ≤ 4,5 КБ (было 3,5 КБ, изменено в ADR 8); `retry` ≤ 1,2 КБ, `createLimiter` ≤ 1,2 КБ. Бюджет модуля относится к типичному импорту (например, `import { retry } from 'promisepilot/retry'`); подпуть, импортированный целиком (с `retryOn`, `mapLimit`, классами ошибок), имеет свой отдельный лимит в `size-limit`.
+- **Listener management.** Every `abort` subscription returns a `dispose`, which is called in `finally`. This is the main difference from many alternatives, where listeners pile up on a long-lived signal.
+- **`AbortSignal.any`** is used when available (Node 20.3+, modern browsers). Otherwise a custom implementation with proper cleanup is used. All supported Node versions (20+) have it, so the fallback is needed for older browsers (before Chrome 116, Safari 17.4, Firefox 124).
+- **Rate limit** is implemented as a sliding window over timestamps, not a token bucket. This keeps the behavior predictable and matches how APIs describe their limits ("no more than N per interval"). A token bucket will arrive as an option in a future version.
+- **Priorities** are implemented with a binary heap; FIFO order is kept for equal priority (an insertion counter as the secondary key).
+- **Clock injection** allows testing without global fake timers and gives users the same tool.
+- **No Node APIs:** works in the browser, Deno, Bun, Workers.
+- **Size budget** (min+gzip): the whole package ≤ 4.5 kB (was 3.5 kB, changed in ADR 8); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.2 kB. A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
 
-## 6. Тест-план
+## 6. Test plan
 
 ### 6.1 Unit
 

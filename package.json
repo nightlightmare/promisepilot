@@ -8,8 +8,10 @@
     "abortsignal",
     "async",
     "backoff",
+    "batch",
     "circuit-breaker",
     "concurrency",
+    "dataloader",
     "debounce",
     "exponential-backoff",
     "p-limit",
@@ -86,6 +88,16 @@
       "require": {
         "types": "./dist/breaker.d.cts",
         "default": "./dist/breaker.cjs"
+      }
+    },
+    "./batch": {
+      "import": {
+        "types": "./dist/batch.d.ts",
+        "default": "./dist/batch.js"
+      },
+      "require": {
+        "types": "./dist/batch.d.cts",
+        "default": "./dist/batch.cjs"
       }
     },
     "./testing": {
@@ -196,6 +208,19 @@
       "path": "dist/breaker.js",
       "gzip": true,
       "limit": "0.85 kB"
+    },
+    {
+      "name": "./batch: batch()",
+      "path": "dist/batch.js",
+      "import": "{ batch }",
+      "gzip": true,
+      "limit": "0.85 kB"
+    },
+    {
+      "name": "./batch (whole subpath)",
+      "path": "dist/batch.js",
+      "gzip": true,
+      "limit": "0.9 kB"
     },
     {
       "name": "./testing (whole subpath)",

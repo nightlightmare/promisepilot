@@ -123,6 +123,38 @@ const checkBreaker = async (m) => {
   assert.throws(() => m.createBreaker({ failureThreshold: 0 }), RangeError)
   assert.equal(typeof m.AbortError, 'function')
 }
+const checkBatch = async (m) => {
+  const calls = []
+  const load = m.batch(async (keys, signal) => {
+    assert.ok(signal instanceof AbortSignal)
+    calls.push(keys)
+    return keys.map((k) => (k < 0 ? new Error('negative') : k * 2))
+  })
+  assert.deepEqual(await Promise.all([load(1), load(2), load(1)]), [2, 4, 2])
+  assert.deepEqual(calls, [[1, 2]])
+  await assert.rejects(load(-1), /negative/)
+  await assert.rejects(load(3, { signal: AbortSignal.abort() }), m.AbortError)
+  let mapCalls = 0
+  const byMap = m.batch(
+    async (keys) => {
+      mapCalls++
+      return new Map(keys.map((k) => [k, `${k}!`]))
+    },
+    { maxSize: 2 },
+  )
+  const both = Promise.all([byMap('a'), byMap('b')])
+  assert.equal(mapCalls, 1) // a full batch dispatches at once
+  assert.deepEqual(await both, ['a!', 'b!'])
+  const c = new AbortController()
+  const aborted = assert.rejects(load(4, { signal: c.signal }), m.AbortError)
+  c.abort()
+  await aborted
+  const flushed = load(5)
+  load.flush()
+  assert.deepEqual(calls.at(-1), [5])
+  assert.equal(await flushed, 10)
+  assert.throws(() => m.batch(async () => [], { maxSize: 0 }), RangeError)
+}
 const checkTesting = async (m) => {
   const clock = m.createManualClock({ now: 10 })
   const log = []
@@ -146,6 +178,7 @@ const checks = {
     await checkLimiter(m)
     await checkTiming(m)
     await checkBreaker(m)
+    await checkBatch(m)
     await m.sleep(1)
     await assert.rejects(m.withTimeout(new Promise(() => {}), 1), m.TimeoutError)
     const { signal, dispose } = m.anySignal(AbortSignal.abort('r'))
@@ -156,6 +189,7 @@ const checks = {
   './limiter': checkLimiter,
   './timing': checkTiming,
   './breaker': checkBreaker,
+  './batch': checkBatch,
   './testing': checkTesting,
 }
 

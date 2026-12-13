@@ -7,6 +7,7 @@ export default defineConfig({
     limiter: 'src/limiter/index.ts',
     timing: 'src/timing/index.ts',
     breaker: 'src/breaker/index.ts',
+    batch: 'src/batch/index.ts',
     testing: 'src/testing/index.ts',
   },
   format: ['esm', 'cjs'],

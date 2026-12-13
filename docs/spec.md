@@ -36,7 +36,7 @@ A set of primitives built on the same principles:
 ## 4. API
 
 ```ts
-// ---------- Базовые ----------
+// ---------- Basics ----------
 function sleep(ms: number, opts?: { signal?: AbortSignal }): Promise<void>;
 
 function withTimeout<T>(
@@ -44,19 +44,19 @@ function withTimeout<T>(
   ms: number,
   opts?: { signal?: AbortSignal; message?: string }
 ): Promise<T>;
-// Если передана функция, она получает signal, который абортится по таймауту, и операция реально отменяется.
+// If a function is passed, it receives a signal that is aborted on timeout, so the operation is actually cancelled.
 
 // ---------- Retry ----------
 interface RetryOptions {
-  retries?: number;                    // по умолчанию 3 (итого до 4 попыток)
-  minDelay?: number;                   // мс, по умолчанию 200
-  maxDelay?: number;                   // мс, по умолчанию 30_000
-  factor?: number;                     // по умолчанию 2
-  jitter?: 'full' | 'equal' | 'decorrelated' | 'none'; // по умолчанию 'full'
-  attemptTimeout?: number;             // таймаут одной попытки
-  totalTimeout?: number;               // общий бюджет времени
+  retries?: number;                    // default 3 (up to 4 attempts in total)
+  minDelay?: number;                   // ms, default 200
+  maxDelay?: number;                   // ms, default 30_000
+  factor?: number;                     // default 2
+  jitter?: 'full' | 'equal' | 'decorrelated' | 'none'; // default 'full'
+  attemptTimeout?: number;             // timeout of a single attempt
+  totalTimeout?: number;               // overall time budget
   shouldRetry?: (err: unknown, ctx: AttemptContext) => boolean | Promise<boolean>;
-  retryAfter?: (err: unknown) => number | undefined; // мс; по умолчанию читает Retry-After из Response/ошибок fetch
+  retryAfter?: (err: unknown) => number | undefined; // ms; by default reads Retry-After from a Response/fetch errors
   onRetry?: (err: unknown, ctx: AttemptContext & { delay: number }) => void;
   signal?: AbortSignal;
 }
@@ -66,20 +66,20 @@ function retry<T>(fn: (ctx: AttemptContext & { signal: AbortSignal }) => Promise
 function retryable<A extends unknown[], T>(fn: (...args: A) => Promise<T>, opts?: RetryOptions): (...args: A) => Promise<T>;
 
 class RetryError extends Error { attempts: { error: unknown; at: number }[] }
-class StopRetry extends Error {}  // бросить внутри fn, чтобы прекратить ретраи немедленно
+class StopRetry extends Error {}  // throw inside fn to stop retrying immediately
 
-// Готовые предикаты
+// Ready-made predicates
 const retryOn: {
-  network(): (err: unknown) => boolean;                 // TypeError fetch, ECONNRESET, ETIMEDOUT…
-  status(...codes: number[]): (err: unknown) => boolean; // по умолчанию 408, 425, 429, 500, 502, 503, 504
+  network(): (err: unknown) => boolean;                 // fetch TypeError, ECONNRESET, ETIMEDOUT…
+  status(...codes: number[]): (err: unknown) => boolean; // default 408, 425, 429, 500, 502, 503, 504
   any(...preds: Array<(e: unknown) => boolean>): (err: unknown) => boolean;
 };
 
 // ---------- Limiter ----------
 interface LimiterOptions {
-  concurrency?: number;                         // по умолчанию Infinity
-  rate?: { limit: number; interval: number };   // например, 10 запросов за 1000 мс, скользящее окно
-  autoStart?: boolean;                          // по умолчанию true
+  concurrency?: number;                         // default Infinity
+  rate?: { limit: number; interval: number };   // e.g. 10 requests per 1000 ms, sliding window
+  autoStart?: boolean;                          // default true
   clock?: Clock;
 }
 interface Limiter {
@@ -87,26 +87,26 @@ interface Limiter {
   wrap<A extends unknown[], T>(fn: (...args: A) => Promise<T>, opts?: { priority?: number }): (...args: A) => Promise<T>;
   pause(): void;
   resume(): void;
-  clear(reason?: unknown): void;     // отклоняет ожидающие задачи с QueueClearedError
+  clear(reason?: unknown): void;     // rejects pending tasks with QueueClearedError
   onIdle(): Promise<void>;
   onEmpty(): Promise<void>;
-  readonly size: number;             // ожидают
-  readonly pending: number;          // выполняются
+  readonly size: number;             // waiting
+  readonly pending: number;          // running
   setConcurrency(n: number): void;
 }
 function createLimiter(opts?: LimiterOptions): Limiter;
 
-// Параллельный map с лимитом
+// Parallel map with a limit
 function mapLimit<I, O>(items: Iterable<I> | AsyncIterable<I>, limit: number,
   fn: (item: I, index: number, signal: AbortSignal) => Promise<O>,
   opts?: { signal?: AbortSignal; stopOnError?: boolean }): Promise<O[]>;
 
 // ---------- Debounce / throttle / latest ----------
 interface DebounceOptions {
-  leading?: boolean;          // по умолчанию false
-  trailing?: boolean;         // по умолчанию true
+  leading?: boolean;          // default false
+  trailing?: boolean;         // default true
   maxWait?: number;
-  superseded?: 'share' | 'reject'; // share: все вызывающие получают результат последнего; reject: старые получают AbortError
+  superseded?: 'share' | 'reject'; // share: all callers get the result of the last call; reject: older callers get AbortError
 }
 type DebouncedFn<A extends unknown[], T> = ((...args: A) => Promise<T>) & {
   cancel(): void; flush(): Promise<T | undefined>; readonly pending: boolean;
@@ -118,19 +118,19 @@ function throttleAsync<A extends unknown[], T>(
   fn: (...args: [...A, AbortSignal]) => Promise<T>, interval: number,
   opts?: { leading?: boolean; trailing?: boolean }): DebouncedFn<A, T>;
 
-// Аналог switchMap: новый вызов абортит предыдущий, в результат попадает только последний
+// Like switchMap: a new call aborts the previous one, and only the last one makes it into the result
 function latest<A extends unknown[], T>(fn: (...args: [...A, AbortSignal]) => Promise<T>):
   ((...args: A) => Promise<T>) & { cancel(): void };
 
-// Дедупликация одновременных одинаковых вызовов
+// Deduplication of concurrent identical calls
 function dedupe<A extends unknown[], T>(fn: (...args: A) => Promise<T>,
   opts?: { key?: (...args: A) => string; ttl?: number }): (...args: A) => Promise<T>;
 
-// ---------- Утилиты сигналов ----------
+// ---------- Signal utilities ----------
 function anySignal(...signals: (AbortSignal | undefined)[]): { signal: AbortSignal; dispose(): void };
 ```
 
-### Пример композиции
+### Composition example
 
 ```ts
 const limiter = createLimiter({ concurrency: 4, rate: { limit: 10, interval: 1000 } });
@@ -140,7 +140,7 @@ const fetchUser = limiter.wrap(
 );
 ```
 
-Слот лимитера держится на время всех ретраев. Если нужно освобождать слот во время backoff, используется обратный порядок: `retryable(limiter.wrap(...))`. Обе схемы описаны в README.
+The limiter slot is held for the duration of all retries. If the slot should be freed during backoff, use the reverse order: `retryable(limiter.wrap(...))`. Both setups are described in the README.
 
 ## 5. Архитектура
 

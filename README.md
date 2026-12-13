@@ -91,6 +91,42 @@ Every start takes one token; tokens refill continuously and never pile up above 
 waiting task starts at the exact moment the next token is available, with one timer and no polling.
 `tokenBucket(...)` is only a description: every limiter you pass it to gets its own bucket.
 
+### Per-key limits
+
+To limit each user, tenant or host on its own, give every key its own limiter:
+
+```ts
+import { createKeyedLimiter, tokenBucket } from 'promisepilot'
+
+// Per host: 2 requests at once, bursts of 5, then 1 per second.
+const perHost = createKeyedLimiter({
+  concurrency: 2,
+  rate: tokenBucket({ capacity: 5, refillPerSec: 1 }),
+})
+
+const get = (url: URL) => perHost.run(url.host, (signal) => fetch(url, { signal }))
+```
+
+Every key gets a limiter with the same options and its own rate state, created on first use.
+Keys with nothing queued or running are dropped after `idleTimeout` (default 1 minute) and, least
+recently used first, when there are more than `maxKeys` (default 1000). A busy key is never
+dropped. Nothing runs in the background: an idle keyed limiter holds no timer.
+
+There is no limit across keys built in. For one, nest a shared limiter inside:
+
+```ts
+import { createKeyedLimiter, createLimiter } from 'promisepilot'
+
+const perHost = createKeyedLimiter({ concurrency: 2 })
+const total = createLimiter({ concurrency: 16 })
+
+const get = (url: URL, opts?: { signal?: AbortSignal }) =>
+  perHost.run(url.host, (signal) => total.run(() => fetch(url, { signal }), { signal }), opts)
+```
+
+Take the per-key slot first, as here: the other way round, tasks of one busy key would hold shared
+slots while they wait for their key, and could starve every other key.
+
 Map over any iterable, sync or async, with a concurrency limit:
 
 ```ts
@@ -288,7 +324,7 @@ Ready-made `shouldRetry` predicates:
 
 ### `promisepilot/limiter`
 
-Exports `createLimiter`, `tokenBucket`, `mapLimit`, `QueueClearedError`, `AbortError` and the `Limiter`, `LimiterOptions`, `RunOptions`, `RateStrategy` and `TokenBucketOptions` types.
+Exports `createLimiter`, `tokenBucket`, `createKeyedLimiter`, `mapLimit`, `QueueClearedError`, `AbortError` and the `Limiter`, `LimiterOptions`, `RunOptions`, `RateStrategy`, `TokenBucketOptions`, `KeyedLimiter` and `KeyedLimiterOptions` types.
 
 #### `createLimiter(opts?)`
 
@@ -334,6 +370,30 @@ Invalid values throw `RangeError` from `tokenBucket()`.
 - In any span of `t` ms, at most `capacity + refillPerSec · t / 1000` tasks start.
 - The strategy is a spec, not shared state: each limiter that gets it creates its own bucket, with `initial` tokens at its creation, refilling from then on. Share one limiter to share one bucket.
 - `RateStrategy`'s call shape is internal and may change; create strategies with `tokenBucket`.
+
+#### `createKeyedLimiter(opts?)`
+
+Gives every key its own limiter, created on demand with the same options: all `createLimiter` options, plus:
+
+| Option        | Default  | Meaning                                                                               |
+| ------------- | -------- | ------------------------------------------------------------------------------------- |
+| `maxKeys`     | `1000`   | Most keys kept (integer ≥ 1 or `Infinity`); over it, idle keys are dropped LRU first. |
+| `idleTimeout` | `60_000` | Ms after which an idle key is dropped (number ≥ 0 or `Infinity`: never drop by time). |
+
+Invalid values, including invalid limiter options, throw `RangeError` from `createKeyedLimiter()`. Keys are compared like `Map` keys (`SameValueZero`), so any value can be a key; the `Key` type parameter defaults to `string`. The returned keyed limiter has:
+
+- `run(key, fn, { priority, signal }?)`: `run` on `key`'s limiter. An already aborted `signal` rejects with `AbortError` without creating the key.
+- `get(key)`: `key`'s `Limiter`, created on demand; use it to `pause`, `setConcurrency`, `onIdle` and so on for that key.
+- `delete(key)`: rejects the key's queued tasks with `QueueClearedError`, like `clear()`, and forgets the key; running tasks finish on the forgotten limiter. The next use of the key creates a new limiter.
+- `size`: number of live keys.
+
+Dropping keys:
+
+- Only idle keys (nothing queued or running) are dropped. A busy key is never dropped, so `size` can exceed `maxKeys` until keys become idle; then the least recently used idle ones go.
+- A key's idle time counts from when its last task settled or `get(key)` was last called; `run` and `get` both count as use for `maxKeys`.
+- Tasks run through `get(key).run(...)` keep the key from being dropped while they run, but the keyed limiter only notices them at its next call; prefer `run(key, ...)`.
+- Expired keys are dropped at the next call of `run`, `get` or `size`, never by a timer: an idle keyed limiter holds no timer and does not keep the process alive. In the meantime at most `maxKeys` idle limiters stay in memory.
+- A dropped key's limiter is forgotten with its state: the next use creates a fresh limiter (not paused, with the original `concurrency` and a fresh rate state).
 
 #### `mapLimit(items, limit, fn, opts?)`
 

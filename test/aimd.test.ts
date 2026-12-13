@@ -14,6 +14,8 @@ import * as root from '../src/index'
 import { createTestClock, flush, settle, type TestClock } from './helpers/clock'
 import { deferred, type Deferred } from './helpers/deferred'
 
+const slowDown = (err: unknown) => (err as Error).message == 'slow down'
+
 const overload = (status = 429) => Object.assign(new Error(`HTTP ${status}`), { status })
 
 /** Runs `n` tasks on `limiter` that the test settles by hand; returns their deferreds in start order. */
@@ -179,6 +181,7 @@ describe('aimd: other outcomes', () => {
     const limiter = createLimiter({ concurrency: aimd({ initial: 2 }) })
     await succeed(limiter, 1)
     for (const err of [new Error('boom'), overload(500), null, 'x', { status: '429' }]) {
+      // oxlint-disable-next-line no-await-in-loop -- one task at a time
       await expect(limiter.run(() => Promise.reject(err))).rejects.toBe(err)
     }
     await expect(
@@ -194,14 +197,14 @@ describe('aimd: other outcomes', () => {
   it('detects the status like retryOn.status: status, statusCode or response.status', async () => {
     for (const err of [{ status: 503 }, { statusCode: 429 }, { response: { status: 429 } }]) {
       const limiter = createLimiter({ concurrency: aimd({ initial: 4 }) })
+      // oxlint-disable-next-line no-await-in-loop -- one limiter at a time
       await expect(limiter.run(() => Promise.reject(err))).rejects.toBe(err)
       expect(limiter.concurrency).toBe(2)
     }
   })
 
   it('uses a custom isOverload', async () => {
-    const isOverload = (err: unknown) => (err as Error).message == 'slow down'
-    const limiter = createLimiter({ concurrency: aimd({ initial: 4, isOverload }) })
+    const limiter = createLimiter({ concurrency: aimd({ initial: 4, isOverload: slowDown }) })
     await limiter.run(() => Promise.reject(overload())).catch(() => {})
     expect(limiter.concurrency).toBe(4)
     await limiter.run(() => Promise.reject(new Error('slow down'))).catch(() => {})
@@ -462,6 +465,7 @@ describe('aimd: convergence', () => {
             }),
         )
       }
+      // oxlint-disable-next-line no-unmodified-loop-condition, no-await-in-loop -- tasks bump `done`
       while (done < total) await clock.runAll()
       await Promise.all(runs)
       // Steady state: the last half of the run.

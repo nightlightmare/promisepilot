@@ -6,7 +6,7 @@
 [![license](https://img.shields.io/npm/l/promisepilot)](./LICENSE)
 ![zero deps](https://img.shields.io/badge/dependencies-0-brightgreen)
 
-**Retry, timeouts and cancellation with one coherent API built around `AbortSignal`.** Zero dependencies, about 1.8 kB min+gzip, runs everywhere.
+**Retry, rate limiting, concurrency, timeouts and cancellation with one coherent API built around `AbortSignal`.** Zero dependencies, about 2.9 kB min+gzip, runs everywhere.
 
 ```sh
 npm install promisepilot
@@ -14,16 +14,17 @@ npm install promisepilot
 
 Works in Node 20+, Bun, Deno, browsers and Workers. ESM and CommonJS, fully typed.
 
-> **Status: v0.1.** This release ships the core primitives and retry. The rate limiter, concurrency
-> queue, async debounce/throttle, `latest` and `dedupe` are planned for the next releases.
+> **Status: v0.2.** This release ships the core primitives, retry, and the limiter (concurrency,
+> rate limit, priorities) with `mapLimit`. Async debounce/throttle, `latest` and `dedupe` are
+> planned for the next releases.
 
 ## Why
 
-You probably have `p-retry`, a hand-written `sleep` and a `withTimeout` helper in the same project. They don't share cancellation semantics, some leave abort listeners behind on long-lived signals, and a timeout usually doesn't cancel the work it gave up on. `promisepilot` replaces them with primitives that share one model:
+You probably have `p-retry`, `p-limit`, `p-queue`, a hand-written `sleep` and a `withTimeout` helper in the same project. They don't share cancellation semantics, some leave abort listeners behind on long-lived signals, and a timeout usually doesn't cancel the work it gave up on. `promisepilot` replaces them with primitives that share one model:
 
-- **`AbortSignal` everywhere.** Every function takes a `signal`; every wait (backoff, timeout, sleep) stops immediately when it aborts, and every listener is removed when the operation settles.
+- **`AbortSignal` everywhere.** Every function takes a `signal`; every wait (backoff, queue, timeout, sleep) stops immediately when it aborts, and every listener is removed when the operation settles.
 - **Composable.** Wrappers return functions with the same signature.
-- **Predictable errors.** `AbortError`, `TimeoutError`, `RetryError` (with every attempt) and `StopRetry`.
+- **Predictable errors.** `AbortError`, `TimeoutError`, `RetryError` (with every attempt), `StopRetry` and `QueueClearedError`.
 - **Deterministic tests.** Time (`clock`) and randomness (`random`) are injectable.
 
 ## Retry with backoff
@@ -55,6 +56,57 @@ const getUser = retryable((id: string) => api.getUser(id), {
 await getUser('42')
 ```
 
+## Concurrency + rate limit
+
+```ts
+import { createLimiter } from 'promisepilot'
+
+const limiter = createLimiter({ concurrency: 4, rate: { limit: 10, interval: 1000 } })
+
+const results = await Promise.all(
+  urls.map((url) => limiter.run((signal) => fetch(url, { signal }).then((r) => r.json()))),
+)
+```
+
+At most 4 requests run at once and at most 10 start in any 1-second window (a sliding window, not a
+token bucket). Priorities, pause/resume, `onIdle()`, and cancelling a queued task frees its place
+immediately.
+
+Map over any iterable, sync or async, with a concurrency limit:
+
+```ts
+import { mapLimit } from 'promisepilot/limiter'
+
+const users = await mapLimit(ids, 5, (id, index, signal) => api.getUser(id, { signal }))
+```
+
+## Composition
+
+Wrappers keep the function signature, so they nest in either order. The order decides what holds a
+limiter slot:
+
+```ts
+import { createLimiter, retryable, retryOn } from 'promisepilot'
+
+const limiter = createLimiter({ concurrency: 4, rate: { limit: 10, interval: 1000 } })
+const opts = { retries: 5, shouldRetry: retryOn.status(429, 503) }
+
+// The slot is held for every attempt and every backoff pause; retries don't count against `rate`.
+const getUser = limiter.wrap(retryable((id: string) => api.getUser(id), opts))
+
+// Each attempt is a separate limiter task: the slot is free during backoff,
+// and every attempt counts against `rate`.
+const getUserFair = retryable(
+  limiter.wrap((id: string) => api.getUser(id)),
+  opts,
+)
+```
+
+| You want                     | Use                           |
+| ---------------------------- | ----------------------------- |
+| Hold the slot during backoff | `limiter.wrap(retryable(fn))` |
+| Free the slot during backoff | `retryable(limiter.wrap(fn))` |
+
 ## Timeouts that actually cancel
 
 ```ts
@@ -68,7 +120,7 @@ const res = await withTimeout((signal) => fetch(url, { signal }), 5000)
 
 ### `promisepilot`
 
-Everything below, plus `sleep`, `withTimeout`, `anySignal`, `AbortError`, `TimeoutError`, `QueueClearedError`, `defaultClock` and the `Clock` type.
+Everything below (retry and limiter), plus `sleep`, `withTimeout`, `anySignal`, `AbortError`, `TimeoutError`, `QueueClearedError`, `defaultClock` and the `Clock` type.
 
 #### `sleep(ms, opts?)`
 
@@ -123,12 +175,48 @@ Ready-made `shouldRetry` predicates:
 - `retryOn.status(...codes)`: HTTP status on the error (`status`, `statusCode` or `response.status`); defaults to 408, 425, 429, 500, 502, 503, 504.
 - `retryOn.any(...predicates)`: matches when any predicate does.
 
+### `promisepilot/limiter`
+
+Exports `createLimiter`, `mapLimit`, `QueueClearedError`, `AbortError` and the `Limiter`, `LimiterOptions` and `RunOptions` types.
+
+#### `createLimiter(opts?)`
+
+| Option        | Default        | Meaning                                                                       |
+| ------------- | -------------- | ----------------------------------------------------------------------------- |
+| `concurrency` | `Infinity`     | Max tasks running at once: an integer ≥ 1 or `Infinity`.                      |
+| `rate`        | none           | `{ limit, interval }`: at most `limit` starts in any sliding `interval` (ms). |
+| `autoStart`   | `true`         | `false` creates the limiter paused; call `resume()`.                          |
+| `clock`       | `defaultClock` | Time source for the rate limit, for tests.                                    |
+
+Invalid values throw `RangeError`. The returned limiter has:
+
+- `run(fn, { priority, signal, key }?)`: queues `fn(signal)` and settles with its result. Higher `priority` starts first (default `0`); equal priorities keep insertion order. `fn` gets `signal`, or a never-aborting one if none is given. `key` is reserved for per-key limits and ignored for now.
+- `wrap(fn, { priority }?)`: returns a function with the same signature that goes through `run`.
+- `pause()` / `resume()`: stop and restart starting queued tasks; running tasks are not affected.
+- `clear(reason?)`: rejects every queued task with `QueueClearedError` (`cause` is `reason`); running tasks are not affected.
+- `onEmpty()`: resolves when nothing is queued. `onIdle()`: when nothing is queued or running.
+- `size`: number of queued tasks. `pending`: number of running tasks.
+- `setConcurrency(n)`: changes the limit on the fly; raising it starts queued tasks at once.
+
+Cancellation through `signal`:
+
+- aborted before or while queued → rejects with `AbortError` and leaves the queue at once; no slot is lost;
+- aborted while running → rejects with `AbortError` at once and `fn`'s signal aborts; the slot is freed when `fn` settles.
+
+#### `mapLimit(items, limit, fn, opts?)`
+
+Calls `fn(item, index, signal)` for every item of an `Iterable` or `AsyncIterable`, at most `limit` at a time, and resolves with the results in input order. Items are pulled lazily as slots free up, so infinite iterables are fine.
+
+- By default (`stopOnError: true`) the first error rejects the result, aborts `signal` for running calls and closes the iterator.
+- `stopOnError: false` processes every item and rejects with an `AggregateError` (errors in input order) if any call failed.
+- `opts.signal` cancels the same way and rejects with `AbortError`.
+
 ## Testing your code
 
 Pass your own `clock` and `random` to drive time and jitter without global fake timers:
 
 ```ts
-import { retry, type Clock } from 'promisepilot'
+import { createLimiter, retry, type Clock } from 'promisepilot'
 
 const clock: Clock = {
   now: () => now,
@@ -136,17 +224,21 @@ const clock: Clock = {
   clearTimeout: (id) => unschedule(id),
 }
 await retry(fn, { clock, random: () => 0.5 })
+const limiter = createLimiter({ rate: { limit: 1, interval: 1000 }, clock })
 ```
 
 A ready-made manual clock (`promisepilot/testing`) is planned.
 
 ## Migrating
 
-| From                                  | To                                   |
-| ------------------------------------- | ------------------------------------ |
-| `pRetry(fn, { retries })`             | `retry(fn, { retries })`             |
-| `pTimeout(promise, { milliseconds })` | `withTimeout(promise, milliseconds)` |
-| `delay(ms)`                           | `sleep(ms)`                          |
+| From                                                 | To                                                                       |
+| ---------------------------------------------------- | ------------------------------------------------------------------------ |
+| `pRetry(fn, { retries })`                            | `retry(fn, { retries })`                                                 |
+| `pTimeout(promise, { milliseconds })`                | `withTimeout(promise, milliseconds)`                                     |
+| `delay(ms)`                                          | `sleep(ms)`                                                              |
+| `pLimit(4)(fn)`                                      | `createLimiter({ concurrency: 4 }).run(fn)`                              |
+| `new PQueue({ concurrency, intervalCap, interval })` | `createLimiter({ concurrency, rate: { limit: intervalCap, interval } })` |
+| `pMap(items, fn, { concurrency })`                   | `mapLimit(items, concurrency, fn)`                                       |
 
 ## License
 

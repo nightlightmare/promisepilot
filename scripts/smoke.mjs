@@ -60,6 +60,17 @@ const checkLimiter = async (m) => {
   limiter.resume()
   assert.equal(await double(2), 4)
   assert.deepEqual(await m.mapLimit(countTo3(), 2, async (n, i) => n + i), [1, 3, 5])
+  // Token bucket: 2 at once, then one every 20 ms; every limiter gets its own bucket.
+  const rate = m.tokenBucket({ capacity: 2, refillPerSec: 50 })
+  for (const bucket of [m.createLimiter({ rate }), m.createLimiter({ concurrency: 1, rate })]) {
+    const begin = Date.now()
+    const at = await Promise.all(
+      Array.from({ length: 3 }, () => bucket.run(async () => Date.now())),
+    )
+    assert.ok(at[1] - begin < 15, 'burst of capacity starts at once')
+    assert.ok(at[2] - begin >= 15, 'the third start waits for a token')
+  }
+  assert.throws(() => m.tokenBucket({ capacity: 0, refillPerSec: 1 }), RangeError)
 }
 const checkTiming = async (m) => {
   const search = m.debounceAsync(async (q, signal) => {

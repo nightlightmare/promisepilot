@@ -21,9 +21,12 @@ export {
 export {
   createLimiter,
   mapLimit,
+  tokenBucket,
   type Limiter,
   type LimiterOptions,
+  type RateStrategy,
   type RunOptions,
+  type TokenBucketOptions,
 } from './limiter/index'
 export {
   debounceAsync,

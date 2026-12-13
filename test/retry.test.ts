@@ -206,6 +206,15 @@ describe('retry', () => {
       expect(onRetry.mock.calls[0]?.[1]).toMatchObject({ delay: 3000 })
     })
 
+    it('a past HTTP-date retries at once', async () => {
+      const clock = createTestClock(Date.parse('Wed, 21 Oct 2026 08:00:00 GMT'))
+      const onRetry = vi.fn<OnRetry>()
+      const r = settle(retry(flaky(1, 'ok', dateResponse), { ...base, clock, onRetry }))
+      await clock.advance(0)
+      expect(onRetry.mock.calls[0]?.[1]).toMatchObject({ delay: 0 })
+      expect(r.value).toBe('ok')
+    })
+
     it('is capped by maxDelay', async () => {
       const clock = createTestClock()
       const onRetry = vi.fn<OnRetry>()

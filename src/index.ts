@@ -1,5 +1,12 @@
 export { defaultClock, type Clock } from './core/clock'
-export { AbortError, QueueClearedError, RetryError, StopRetry, TimeoutError } from './core/errors'
+export {
+  AbortError,
+  BreakerOpenError,
+  QueueClearedError,
+  RetryError,
+  StopRetry,
+  TimeoutError,
+} from './core/errors'
 export { anySignal } from './core/signals'
 export { sleep } from './core/sleep'
 export { withTimeout } from './timeout'
@@ -28,3 +35,9 @@ export {
   type DedupeOptions,
   type ThrottleOptions,
 } from './timing/index'
+export {
+  createBreaker,
+  type Breaker,
+  type BreakerOptions,
+  type BreakerState,
+} from './breaker/index'

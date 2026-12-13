@@ -6,7 +6,7 @@
 [![license](https://img.shields.io/npm/l/promisepilot)](./LICENSE)
 ![zero deps](https://img.shields.io/badge/dependencies-0-brightgreen)
 
-**Retry, rate limiting, concurrency, async debounce and timeouts with one coherent API built around `AbortSignal`.** Zero dependencies, under 4 kB min+gzip, runs everywhere.
+**Retry, rate limiting, concurrency, async debounce and timeouts with one coherent API built around `AbortSignal`.** Zero dependencies, under 4.5 kB min+gzip, runs everywhere.
 
 ```sh
 npm install promisepilot
@@ -14,9 +14,10 @@ npm install promisepilot
 
 Works in Node 20+, Bun, Deno, browsers and Workers. ESM and CommonJS, fully typed.
 
-> **Status: v0.4.** This release ships the core primitives, retry, the limiter (concurrency, rate
+> **Status: v0.5.** This release ships the core primitives, retry, the limiter (concurrency, rate
 > limit, priorities) with `mapLimit`, the timing helpers (`debounceAsync`, `throttleAsync`,
-> `latest`, `dedupe`) and a manual clock for tests (`promisepilot/testing`).
+> `latest`, `dedupe`), a circuit breaker (`createBreaker`) and a manual clock for tests
+> (`promisepilot/testing`).
 
 ## Why
 
@@ -118,6 +119,24 @@ const save = throttleAsync((doc: Doc, signal: AbortSignal) => api.save(doc, { si
 const getUser = dedupe((id: string) => api.getUser(id), { ttl: 5000 })
 ```
 
+## Circuit breaker
+
+```ts
+import { BreakerOpenError, createBreaker } from 'promisepilot/breaker'
+
+// Opens after 5 consecutive failures, rejects at once for 30 s, then lets one trial call through.
+const breaker = createBreaker({ failureThreshold: 5, resetTimeout: 30_000 })
+breaker.subscribe((state) => metrics.gauge('payments.breaker', state))
+
+const charge = breaker.wrap((order: Order) => api.charge(order))
+
+try {
+  await charge(order)
+} catch (err) {
+  if (err instanceof BreakerOpenError) showRetryLater(err.retryAfter) // ms until a trial call
+}
+```
+
 ## Composition
 
 Wrappers keep the function signature, so they nest in either order. The order decides what holds a
@@ -145,6 +164,29 @@ const getUserFair = retryable(
 | Hold the slot during backoff | `limiter.wrap(retryable(fn))` |
 | Free the slot during backoff | `retryable(limiter.wrap(fn))` |
 
+With a circuit breaker, put `retry` **outside**: `retryable(breaker.wrap(fn))`. Every attempt goes through the breaker and counts towards `failureThreshold`, and when the breaker is open `retry` waits for `BreakerOpenError.retryAfter` (the time until half-open, capped by `maxDelay`) instead of hammering it. `breaker.wrap(retryable(fn))` is the other way round: the breaker sees one call per whole retry run (a failure only when every attempt failed), and an open breaker rejects the run without retrying.
+
+```ts
+import { BreakerOpenError, createBreaker, retryable, retryOn } from 'promisepilot'
+
+const breaker = createBreaker({ resetTimeout: 10_000 })
+const getUser = retryable(
+  breaker.wrap((id: string) => api.getUser(id)),
+  {
+    retries: 5,
+    maxDelay: 10_000, // at least resetTimeout, so a single pause reaches half-open
+    // retryOn.network() and retryOn.status() never match BreakerOpenError: list it to wait it out.
+    shouldRetry: retryOn.any(retryOn.status(), (err) => err instanceof BreakerOpenError),
+  },
+)
+```
+
+| You want                                            | Use                              |
+| --------------------------------------------------- | -------------------------------- |
+| Count every attempt, wait for half-open             | `retryable(breaker.wrap(fn))`    |
+| Count whole retry runs, fail fast when open         | `breaker.wrap(retryable(fn))`    |
+| Don't take a limiter slot while the breaker is open | `breaker.wrap(limiter.wrap(fn))` |
+
 ## Timeouts that actually cancel
 
 ```ts
@@ -158,7 +200,7 @@ const res = await withTimeout((signal) => fetch(url, { signal }), 5000)
 
 ### `promisepilot`
 
-Everything below (retry, limiter and timing), plus `sleep`, `withTimeout`, `anySignal`, `AbortError`, `TimeoutError`, `QueueClearedError`, `defaultClock` and the `Clock` type.
+Everything below (retry, limiter, timing and breaker), plus `sleep`, `withTimeout`, `anySignal`, `AbortError`, `TimeoutError`, `QueueClearedError`, `defaultClock` and the `Clock` type.
 
 #### `sleep(ms, opts?)`
 
@@ -178,21 +220,21 @@ Returns `{ signal, dispose }`: `signal` aborts as soon as any input aborts, with
 
 Calls `fn({ attempt, retriesLeft, elapsed, signal })` until it resolves.
 
-| Option           | Default        | Meaning                                                                                                |
-| ---------------- | -------------- | ------------------------------------------------------------------------------------------------------ |
-| `retries`        | `3`            | Retries after the first attempt (up to 4 attempts).                                                    |
-| `minDelay`       | `200`          | Base delay, ms.                                                                                        |
-| `maxDelay`       | `30_000`       | Cap for every delay, `Retry-After` included, ms.                                                       |
-| `factor`         | `2`            | Exponential factor.                                                                                    |
-| `jitter`         | `'full'`       | `'full' \| 'equal' \| 'decorrelated' \| 'none'`.                                                       |
-| `attemptTimeout` | none           | Time limit per attempt. A timed-out attempt fails with `TimeoutError`.                                 |
-| `totalTimeout`   | none           | Time limit for the whole run, pauses included. Rejects with `TimeoutError`.                            |
-| `shouldRetry`    | retry all      | `(err, ctx) => boolean \| Promise<boolean>`.                                                           |
-| `retryAfter`     | reads header   | `(err) => ms \| undefined`; by default reads `Retry-After` from a thrown `Response` or `err.response`. |
-| `onRetry`        | none           | `(err, { ...ctx, delay }) => void`, called before each pause.                                          |
-| `signal`         | none           | Cancels the run: rejects with `AbortError` and aborts the running attempt.                             |
-| `clock`          | `defaultClock` | Time source, for tests.                                                                                |
-| `random`         | `Math.random`  | Jitter randomness, for tests.                                                                          |
+| Option           | Default        | Meaning                                                                                                                                                              |
+| ---------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `retries`        | `3`            | Retries after the first attempt (up to 4 attempts).                                                                                                                  |
+| `minDelay`       | `200`          | Base delay, ms.                                                                                                                                                      |
+| `maxDelay`       | `30_000`       | Cap for every delay, `Retry-After` included, ms.                                                                                                                     |
+| `factor`         | `2`            | Exponential factor.                                                                                                                                                  |
+| `jitter`         | `'full'`       | `'full' \| 'equal' \| 'decorrelated' \| 'none'`.                                                                                                                     |
+| `attemptTimeout` | none           | Time limit per attempt. A timed-out attempt fails with `TimeoutError`.                                                                                               |
+| `totalTimeout`   | none           | Time limit for the whole run, pauses included. Rejects with `TimeoutError`.                                                                                          |
+| `shouldRetry`    | retry all      | `(err, ctx) => boolean \| Promise<boolean>`.                                                                                                                         |
+| `retryAfter`     | reads hints    | `(err) => ms \| undefined`; by default reads `Retry-After` from a thrown `Response` or `err.response`, and `retryAfter` of a `BreakerOpenError` (`0` gives no hint). |
+| `onRetry`        | none           | `(err, { ...ctx, delay }) => void`, called before each pause.                                                                                                        |
+| `signal`         | none           | Cancels the run: rejects with `AbortError` and aborts the running attempt.                                                                                           |
+| `clock`          | `defaultClock` | Time source, for tests.                                                                                                                                              |
+| `random`         | `Math.random`  | Jitter randomness, for tests.                                                                                                                                        |
 
 How a run ends:
 
@@ -299,6 +341,36 @@ Calls with the same key that overlap share one call of `fn`. Errors are never ca
 | `key`   | `JSON.stringify(args)` | `(...args) => string`. Pass your own when arguments are not plain JSON values.                                                       |
 | `ttl`   | `0`                    | Also reuse a successful result for `ttl` ms after it settled. `Infinity` keeps it forever (the cache then grows with every new key). |
 | `clock` | `defaultClock`         | Time source for `ttl`, for tests.                                                                                                    |
+
+### `promisepilot/breaker`
+
+Exports `createBreaker`, `BreakerOpenError`, `AbortError` and the `Breaker`, `BreakerOptions` and `BreakerState` types.
+
+#### `createBreaker(opts?)`
+
+| Option             | Default            | Meaning                                                                                                                                                                  |
+| ------------------ | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `failureThreshold` | `5`                | Consecutive failures that open the breaker (integer ≥ 1). A success resets the count.                                                                                    |
+| `resetTimeout`     | `30_000`           | Time in ms the breaker stays open before it becomes half-open (finite, ≥ 0).                                                                                             |
+| `halfOpenMax`      | `1`                | Trial calls let through while half-open (integer ≥ 1). All must succeed to close.                                                                                        |
+| `isFailure`        | all but AbortError | `(err) => boolean`. Errors it rejects are neutral: neither a failure nor a success. Default: every error except one named `'AbortError'` (ours or an aborted `fetch`'s). |
+| `clock`            | `defaultClock`     | Time source, for tests (only `now()` is used).                                                                                                                           |
+
+Invalid values throw `RangeError`. The returned breaker has:
+
+- `run(fn, { signal }?)`: calls `fn(signal)` and settles with its result. When the breaker is open, or half-open with every trial place taken, it rejects at once with `BreakerOpenError` and `fn` is not called. `fn` gets `signal`, or a never-aborting one if none is given; the breaker leaves reacting to it to `fn` (it adds no abort listener and does not reject early).
+- `wrap(fn)`: returns a function with the same signature that goes through `run`.
+- `state`: `'closed'`, `'open'` or `'half-open'`.
+- `subscribe(cb)`: calls `cb(state)` on every state change and returns an unsubscribe function. Listeners are isolated: one that throws does not stop the others (its error is rethrown in a microtask).
+- `reset()`: forces closed and clears the counters; calls still in flight no longer count.
+
+How the states work:
+
+- **closed**: calls run. `failureThreshold` consecutive failures → open.
+- **open**: calls reject with `BreakerOpenError`. Its `retryAfter` is the time in ms until half-open. After `resetTimeout` the breaker becomes half-open; this happens when `state` is read or `run` is called, so an open breaker keeps no timer alive.
+- **half-open**: up to `halfOpenMax` trial calls run; other calls reject with `BreakerOpenError` with `retryAfter: 0`. All trials succeed → closed; any trial fails → open again with a fresh `resetTimeout`. A neutral trial frees its place for another one.
+
+Calls only count in the state they started in: failures that settle after the breaker opened don't restart `resetTimeout`, and calls started before a `reset()` are ignored.
 
 ## Testing your code
 

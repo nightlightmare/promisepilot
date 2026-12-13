@@ -83,7 +83,7 @@ interface LimiterOptions {
   clock?: Clock;
 }
 interface Limiter {
-  run<T>(fn: (signal: AbortSignal) => Promise<T>, opts?: { priority?: number; signal?: AbortSignal; key?: string }): Promise<T>;
+  run<T>(fn: (signal: AbortSignal) => Promise<T>, opts?: { priority?: number; signal?: AbortSignal; key?: string }): Promise<T>; // `key` is reserved and ignored; removed with the token bucket (§10)
   wrap<A extends unknown[], T>(fn: (...args: A) => Promise<T>, opts?: { priority?: number }): (...args: A) => Promise<T>;
   pause(): void;
   resume(): void;
@@ -126,6 +126,25 @@ function latest<A extends unknown[], T>(fn: (...args: [...A, AbortSignal]) => Pr
 function dedupe<A extends unknown[], T>(fn: (...args: A) => Promise<T>,
   opts?: { key?: (...args: A) => string; ttl?: number }): (...args: A) => Promise<T>;
 
+// ---------- Circuit breaker (stage 2, promisepilot/breaker) ----------
+interface BreakerOptions {
+  failureThreshold?: number;              // consecutive failures to open; default 5
+  resetTimeout?: number;                  // ms in open before half-open; default 30_000
+  halfOpenMax?: number;                   // trial calls allowed in half-open; default 1
+  isFailure?: (err: unknown) => boolean;  // default: every error except AbortError
+  clock?: Clock;
+}
+type BreakerState = 'closed' | 'open' | 'half-open';
+interface Breaker {
+  run<T>(fn: (signal: AbortSignal) => Promise<T>, opts?: { signal?: AbortSignal }): Promise<T>;
+  wrap<A extends unknown[], T>(fn: (...args: A) => Promise<T>): (...args: A) => Promise<T>;
+  readonly state: BreakerState;
+  subscribe(cb: (state: BreakerState) => void): () => void;
+  reset(): void;                          // force closed, clear counters
+}
+function createBreaker(opts?: BreakerOptions): Breaker;
+class BreakerOpenError extends Error { retryAfter: number } // ms until half-open; 0 when half-open and full
+
 // ---------- Signal utilities ----------
 function anySignal(...signals: (AbortSignal | undefined)[]): { signal: AbortSignal; dispose(): void };
 ```
@@ -142,6 +161,8 @@ const fetchUser = limiter.wrap(
 
 The limiter slot is held for the duration of all retries. If the slot should be freed during backoff, use the reverse order: `retryable(limiter.wrap(...))`. Both setups are described in the README.
 
+With a circuit breaker, `retry` goes outside: `retryable(breaker.wrap(fn))` counts every attempt and, by default, waits for `BreakerOpenError.retryAfter` (capped by `maxDelay`) instead of hammering an open breaker. The README documents both orders.
+
 ## 5. Architecture
 
 ```
@@ -149,7 +170,7 @@ promisepilot/
 ├─ src/
 │  ├─ core/
 │  │  ├─ clock.ts          # Clock { now(), setTimeout(), clearTimeout() }, defaultClock
-│  │  ├─ errors.ts         # AbortError, TimeoutError, RetryError, StopRetry, QueueClearedError
+│  │  ├─ errors.ts         # AbortError, TimeoutError, RetryError, StopRetry, QueueClearedError, BreakerOpenError
 │  │  ├─ signals.ts        # anySignal (with a fallback when AbortSignal.any is missing), throwIfAborted, onAbort with dispose
 │  │  └─ sleep.ts
 │  ├─ timeout.ts
@@ -168,19 +189,23 @@ promisepilot/
 │  │  ├─ throttle.ts
 │  │  ├─ latest.ts
 │  │  └─ dedupe.ts
+│  ├─ breaker/
+│  │  └─ breaker.ts        # createBreaker (stage 2)
+│  ├─ testing/
+│  │  └─ manual-clock.ts
 │  └─ index.ts
-└─ package.json            # exports: ".", "./retry", "./limiter", "./timing"
+└─ package.json            # exports: ".", "./retry", "./limiter", "./timing", "./breaker", "./testing"
 ```
 
 **Key decisions:**
 
 - **Listener management.** Every `abort` subscription returns a `dispose`, which is called in `finally`. This is the main difference from many alternatives, where listeners pile up on a long-lived signal.
 - **`AbortSignal.any`** is used when available (Node 20.3+, modern browsers). Otherwise a custom implementation with proper cleanup is used. All supported Node versions (20+) have it, so the fallback is needed for older browsers (before Chrome 116, Safari 17.4, Firefox 124).
-- **Rate limit** is implemented as a sliding window over timestamps, not a token bucket. This keeps the behavior predictable and matches how APIs describe their limits ("no more than N per interval"). A token bucket will arrive as an option in a future version.
+- **Rate limit** is implemented as a sliding window over timestamps, not a token bucket. This keeps the behavior predictable and matches how APIs describe their limits ("no more than N per interval"). A token bucket arrives in stage 2 as an opt-in rate strategy (`tokenBucket`, §10, planned).
 - **Priorities** are implemented with a binary heap; FIFO order is kept for equal priority (an insertion counter as the secondary key).
 - **Clock injection** allows testing without global fake timers and gives users the same tool.
 - **No Node APIs:** works in the browser, Deno, Bun, Workers.
-- **Size budget** (min+gzip): the whole package ≤ 4.5 kB (was 3.5 kB, changed in ADR 8); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.2 kB. A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
+- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.2 kB, `createBreaker` ≤ 0.8 kB (stage-2 budgets: §10). A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
 
 ## 6. Test plan
 
@@ -242,7 +267,7 @@ Limiter throughput against `p-limit` and `p-queue` on 100 000 micro-tasks; overh
 [![bundle size](https://img.shields.io/bundlephobia/minzip/promisepilot)](https://bundlephobia.com/package/promisepilot)
 [![license](https://img.shields.io/npm/l/promisepilot)](./LICENSE)
 
-**Retry, rate limiting, concurrency, async debounce and timeouts — one coherent API built around `AbortSignal`.** Zero dependencies, ≤ 4.5 kB, runs everywhere.
+**Retry, rate limiting, concurrency, async debounce and timeouts — one coherent API built around `AbortSignal`.** Zero dependencies, ≤ 6.5 kB, runs everywhere.
 
 ```bash
 npm i promisepilot
@@ -360,6 +385,7 @@ MIT © Your Name
     "./retry":   { "types": "./dist/retry.d.ts",   "import": "./dist/retry.js",   "require": "./dist/retry.cjs" },
     "./limiter": { "types": "./dist/limiter.d.ts", "import": "./dist/limiter.js", "require": "./dist/limiter.cjs" },
     "./timing":  { "types": "./dist/timing.d.ts",  "import": "./dist/timing.js",  "require": "./dist/timing.cjs" },
+    "./breaker": { "types": "./dist/breaker.d.ts", "import": "./dist/breaker.js", "require": "./dist/breaker.cjs" },
     "./testing": { "types": "./dist/testing.d.ts", "import": "./dist/testing.js", "require": "./dist/testing.cjs" }
   }
 }
@@ -410,12 +436,150 @@ MIT © Your Name
 
 ### Stage 2: going deeper
 
-- **Circuit breaker** (`createBreaker({ failureThreshold, resetTimeout, halfOpenMax })`) with closed/open/half-open states and events. A natural complement to retry that is often written by hand.
-- **Per-key limiter:** `run(fn, { key: userId })` with separate limits per key and LRU eviction of inactive keys. Needed for multi-tenant backends and "per user" limits.
-- **Token bucket** as an alternative rate limit strategy (`rate: { strategy: 'bucket', capacity, refillPerSec }`) for bursty load.
-- **Adaptive concurrency** (AIMD, as in TCP): the limiter lowers its parallelism by itself when 429/503 errors grow and raises it on success. A unique feature that popular alternatives lack.
-- **Hedged requests:** if the first request has not answered within p95, send a duplicate, take the first response and cancel the other one.
-- **Batching (DataLoader-like):** `batch(fn, { maxSize, maxWait })` collects calls within a window into one request and hands out the results.
+Designed with the maintainer in issues #13–#18; the decisions below are final. Shared rules for every stage-2 feature:
+
+- Each feature ships as its own minor release (one feature per release).
+- The root entry re-exports everything; the whole-package budget is **6.5 kB** min+gzip (ADR 15). Every feature has its own budget for its typical import; `createLimiter()` stays ≤ 1.2 kB.
+- Limiter extensions are opt-in objects and factories, never new branches inside `createLimiter`, so unused code is tree-shaken.
+- Each feature updates this spec, adds ADRs, glossary terms, a README section and a changeset. Same test bar as the MVP: unit tests on the manual clock, fast-check properties for invariants, listener-leak and unhandled-rejection coverage on every cancellation path, `expectTypeOf` type tests, 100% coverage, dist smoke on Node 20, Bun and Deno.
+
+#### Circuit breaker (#13, implemented)
+
+```ts
+// promisepilot/breaker
+function createBreaker(opts?: {
+  failureThreshold?: number;              // consecutive failures to open; default 5
+  resetTimeout?: number;                  // ms in open before half-open; default 30_000
+  halfOpenMax?: number;                   // trial calls allowed in half-open; default 1
+  isFailure?: (err: unknown) => boolean;  // default: every error except AbortError
+  clock?: Clock;
+}): Breaker;
+
+interface Breaker {
+  run<T>(fn: (signal: AbortSignal) => Promise<T>, opts?: { signal?: AbortSignal }): Promise<T>;
+  wrap<A extends unknown[], T>(fn: (...args: A) => Promise<T>): (...args: A) => Promise<T>;
+  readonly state: 'closed' | 'open' | 'half-open';
+  subscribe(cb: (state: 'closed' | 'open' | 'half-open') => void): () => void;
+  reset(): void;                          // force closed, clear counters
+}
+
+class BreakerOpenError extends Error { retryAfter: number } // ms until half-open
+```
+
+- Counts **consecutive** failures (a success resets the count); no sliding error-rate window.
+- Open: calls reject immediately with `BreakerOpenError` without calling `fn`.
+- Half-open: up to `halfOpenMax` trial calls run; extra calls reject with `BreakerOpenError`. All trials succeed → closed; any trial failure → open again with a fresh `resetTimeout`.
+- `subscribe` instead of an EventEmitter; listeners are isolated (one throwing does not break others).
+- `retry` integration: the default `retryAfter` reads `BreakerOpenError.retryAfter` (still capped by `maxDelay`), so `retry(breaker.wrap(fn))` waits for half-open instead of hammering. `retryOn.network/status` do not match `BreakerOpenError`. The README documents the composition order.
+- Budget: `createBreaker()` ≤ 0.8 kB (0.7 kB in #13; raised in ADR 17). Details the issue left open are in ADR 16.
+
+#### Batching, DataLoader-like (#14, planned)
+
+```ts
+// promisepilot/batch
+function batch<K, V>(
+  loadMany: (keys: K[], signal: AbortSignal) => Promise<ReadonlyArray<V | Error> | ReadonlyMap<K, V | Error>>,
+  opts?: {
+    maxSize?: number;            // default 100
+    maxWait?: number;            // ms; default 0 = flush on the next macrotask tick, like DataLoader
+    key?: (k: K) => unknown;     // identity for dedupe within a batch; default: the key itself (SameValueZero)
+    clock?: Clock;
+  }
+): ((key: K, opts?: { signal?: AbortSignal }) => Promise<V>) & { flush(): void };
+```
+
+- Calls within the window are collected into one `loadMany`; a full batch (`maxSize`) flushes immediately.
+- Identical keys within one batch are deduped and share the result. No cache across batches (compose with `dedupe` for that).
+- Results: an array aligned with `keys` (a length mismatch rejects every caller of that batch with a clear error), or a `Map` (a missing key rejects that caller). An `Error` instance in place of a value rejects only that caller (DataLoader convention).
+- Abort: a caller aborted before dispatch is removed from the pending batch; after dispatch it rejects at once, and the batch's signal aborts only when every caller of that batch has aborted.
+- Budget: `batch()` ≤ 0.6 kB.
+
+#### Token bucket rate strategy (#15, planned)
+
+```ts
+// promisepilot/limiter
+function tokenBucket(opts: { capacity: number; refillPerSec: number; initial?: number /* default capacity */ }): RateStrategy;
+
+createLimiter({ concurrency: 4, rate: tokenBucket({ capacity: 10, refillPerSec: 2 }) });
+```
+
+- `rate: { limit, interval }` stays the sliding window (unchanged).
+- `RateStrategy` is a **spec**, not shared state: each limiter that receives it creates its own bucket state (needed for the per-key limiter, where every key gets its own limiter).
+- Each task start consumes one token; tokens refill continuously (fractional), never above `capacity`. Waiting tasks are scheduled for the exact moment the next token is available (no polling).
+- A small internal `RateStrategy` interface that the sliding window also implements, without growing `createLimiter()` beyond 1.2 kB (if impossible, an ADR with the smallest honest limit).
+- The reserved, ignored `key` option of `limiter.run` (§4) is removed (unreleased API); per-key limits come with `createKeyedLimiter`.
+- Property: in any window of length `t`, starts ≤ `capacity + refillPerSec·t`; idle refill never exceeds capacity.
+- Budget: `tokenBucket` adds ≤ 0.3 kB to a typical `createLimiter` import.
+
+#### Per-key limiter (#16, planned; depends on the token bucket)
+
+```ts
+// promisepilot/limiter
+function createKeyedLimiter<Key = string>(opts?: LimiterOptions & {
+  maxKeys?: number;       // default 1000
+  idleTimeout?: number;   // ms; drop a key's limiter after it has been idle this long; default 60_000
+}): KeyedLimiter<Key>;
+
+interface KeyedLimiter<Key> {
+  run<T>(key: Key, fn: (signal: AbortSignal) => Promise<T>, opts?: { priority?: number; signal?: AbortSignal }): Promise<T>;
+  get(key: Key): Limiter;           // creates on demand
+  delete(key: Key): void;           // like limiter.clear() for that key, then forget it
+  readonly size: number;            // number of live keys
+}
+```
+
+- Every key gets its own limiter with the same options (its own rate state).
+- Only **idle** keys (no queued or running tasks) are evicted: LRU when `maxKeys` is exceeded, and after `idleTimeout`. A busy key is never evicted, so `size` may exceed `maxKeys` temporarily.
+- No built-in global limit across keys; the README shows composing with a shared `createLimiter`.
+- Budget: `createKeyedLimiter()` ≤ 1.6 kB including `createLimiter`.
+
+#### Adaptive concurrency, AIMD (#17, planned)
+
+```ts
+// promisepilot/limiter
+function aimd(opts?: {
+  min?: number;                            // default 1
+  max?: number;                            // default 64
+  initial?: number;                        // default min
+  decrease?: number;                       // multiplicative factor on overload; default 0.5
+  isOverload?: (err: unknown) => boolean;  // default retryOn.status(429, 503)
+}): ConcurrencyStrategy;
+
+createLimiter({ concurrency: aimd({ max: 32 }) });
+```
+
+- Additive increase: each successful task adds `1 / current` to the limit (≈ +1 per full round of successes), capped at `max`.
+- Multiplicative decrease: an overload error sets the limit to `max(min, floor(current · decrease))`, **at most once per in-flight generation**: failures of tasks started before the last decrease do not decrease again, so a burst of concurrent 429s halves once, not to `min`.
+- Non-overload errors do not change the limit.
+- `Limiter` gets a readonly `concurrency` getter (current limit); `setConcurrency` on an AIMD limiter switches it back to a fixed limit.
+- Like rate strategies, `aimd()` is a spec; each limiter keeps its own state.
+- Tests: a simulated backend with a hidden capacity: the limit converges to and oscillates around it; a burst of N concurrent overload errors decreases once.
+- Budget: `aimd` adds ≤ 0.35 kB to a typical `createLimiter` import.
+
+#### Hedged requests (#18, planned)
+
+```ts
+// promisepilot/hedge
+function hedge<T>(
+  fn: (signal: AbortSignal) => Promise<T>,
+  opts: {
+    delay: number | { percentile: number; window?: number /* default 100 */; initial: number /* ms until enough samples */ };
+    maxHedges?: number;  // extra attempts; default 1
+    signal?: AbortSignal;
+    clock?: Clock;
+  }
+): Promise<T>;
+
+function hedged<A extends unknown[], T>(fn: (...args: [...A, AbortSignal]) => Promise<T>, opts: Omit<Parameters<typeof hedge>[1], 'signal'>):
+  (...args: A) => Promise<T>; // keeps the latency window across calls (needed for percentile delays)
+```
+
+- Start the primary; if it has not settled after `delay`, start a hedge (up to `maxHedges`, each after another `delay`).
+- The first **success** wins; every other attempt is aborted.
+- A failed attempt does not stop the others; if all fail, reject with the primary's error (what the caller would have got without hedging).
+- Percentile delay: `hedged` records latencies of successful attempts in a ring buffer of `window` samples and uses the given percentile; until `window / 5` samples exist it uses `initial`.
+- The README warns: only for idempotent operations.
+- Budget: `hedge()` ≤ 0.5 kB; `hedged()` with a percentile delay ≤ 0.8 kB.
 
 ### Stage 3: integrations
 

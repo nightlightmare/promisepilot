@@ -91,6 +91,38 @@ const checkTiming = async (m) => {
   const once = m.dedupe(async () => ++n)
   assert.deepEqual(await Promise.all([once(), once()]), [1, 1])
 }
+const checkBreaker = async (m) => {
+  const breaker = m.createBreaker({ failureThreshold: 2, resetTimeout: 20 })
+  const states = []
+  const off = breaker.subscribe((state) => states.push(state))
+  const boom = () => Promise.reject(new Error('boom'))
+  assert.equal(
+    await breaker.run(async (signal) => {
+      assert.ok(signal instanceof AbortSignal)
+      return 'ok'
+    }),
+    'ok',
+  )
+  await assert.rejects(breaker.run(boom), /boom/)
+  await assert.rejects(breaker.wrap(boom)(), /boom/)
+  assert.equal(breaker.state, 'open')
+  await assert.rejects(
+    breaker.run(async () => 'never'),
+    (error) => {
+      assert.ok(error instanceof m.BreakerOpenError)
+      assert.ok(error.retryAfter > 0 && error.retryAfter <= 20)
+      return true
+    },
+  )
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(breaker.state, 'half-open')
+  assert.equal(await breaker.run(async () => 'trial'), 'trial')
+  assert.deepEqual(states, ['open', 'half-open', 'closed'])
+  off()
+  breaker.reset()
+  assert.throws(() => m.createBreaker({ failureThreshold: 0 }), RangeError)
+  assert.equal(typeof m.AbortError, 'function')
+}
 const checkTesting = async (m) => {
   const clock = m.createManualClock({ now: 10 })
   const log = []
@@ -113,6 +145,7 @@ const checks = {
     await checkRetry(m)
     await checkLimiter(m)
     await checkTiming(m)
+    await checkBreaker(m)
     await m.sleep(1)
     await assert.rejects(m.withTimeout(new Promise(() => {}), 1), m.TimeoutError)
     const { signal, dispose } = m.anySignal(AbortSignal.abort('r'))
@@ -122,6 +155,7 @@ const checks = {
   './retry': checkRetry,
   './limiter': checkLimiter,
   './timing': checkTiming,
+  './breaker': checkBreaker,
   './testing': checkTesting,
 }
 

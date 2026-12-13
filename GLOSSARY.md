@@ -64,3 +64,17 @@
   `runAll()`; it fires due timers in order and lets promise callbacks run between them.
 - **Due time**: the clock time at which a scheduled timer fires: `now()` when it was scheduled
   plus its delay (negative or `NaN` delays count as 0).
+- **Circuit breaker**: object created by `createBreaker` that stops calling a failing dependency
+  for a while. It is **closed** (calls run), **open** (calls reject at once with
+  `BreakerOpenError`) or **half-open** (a few trial calls run).
+- **Consecutive failures**: failures with no success between them; a closed breaker opens when
+  they reach `failureThreshold`. Neutral calls do not break the run.
+- **Failure / neutral call**: a breaker call whose error `isFailure` accepts is a failure; one
+  whose error it rejects is neutral, counting neither as a failure nor as a success. By default only
+  errors named `AbortError` are neutral.
+- **Reset timeout**: how long a breaker stays open (`resetTimeout`) before it becomes half-open.
+  The change happens when `state` is read or `run` is called after that time, not on a timer.
+- **Trial call**: a call let through while half-open; at most `halfOpenMax` of them. They all
+  succeed → closed; any fails → open again with a fresh reset timeout.
+- **Breaker generation**: the span between two state changes (or resets) of a breaker. A call only
+  counts in the generation it started in.

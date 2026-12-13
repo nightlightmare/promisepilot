@@ -1,52 +1,13 @@
 import type { Clock } from '../../src/core/clock'
+import { createManualClock, type ManualClock } from '../../src/testing/index'
 
 /** Lets every pending microtask and promise callback run. */
 export const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
-export interface TestClock extends Clock {
-  /** Moves time forward, firing due timers in order and flushing promises between them. */
-  advance(ms: number): Promise<void>
-  /** Number of timers that are scheduled and not cleared. */
-  readonly timers: number
-}
+/** Manual clock for deterministic tests: the public `promisepilot/testing` one. */
+export type TestClock = ManualClock
 
-/** Manual clock for deterministic tests. */
-export function createTestClock(start = 0): TestClock {
-  let now = start
-  let seq = 0
-  const timers = new Map<number, { at: number; fn: () => void }>()
-  return {
-    now: () => now,
-    setTimeout(fn, ms) {
-      seq += 1
-      timers.set(seq, { at: now + Math.max(0, ms), fn })
-      return seq
-    },
-    clearTimeout(id) {
-      timers.delete(id as number)
-    },
-    get timers() {
-      return timers.size
-    },
-    async advance(ms) {
-      const target = now + ms
-      for (;;) {
-        // oxlint-disable-next-line no-await-in-loop -- timers must fire one at a time
-        await flush()
-        let next: [number, { at: number; fn: () => void }] | undefined
-        for (const entry of timers) {
-          if (entry[1].at <= target && (!next || entry[1].at < next[1].at)) next = entry
-        }
-        if (!next) break
-        timers.delete(next[0])
-        now = next[1].at
-        next[1].fn()
-      }
-      now = target
-      await flush()
-    },
-  }
-}
+export const createTestClock = (start = 0): TestClock => createManualClock({ now: start })
 
 /** Clock whose timers fire on the next microtask, for fast bulk tests. */
 export function createInstantClock(): Clock {

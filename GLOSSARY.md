@@ -60,3 +60,7 @@
   arguments by default). Concurrent calls with one key share one call of the function.
 - **TTL**: how long `dedupe` keeps reusing a successful result after it settled. Errors are never
   kept.
+- **Manual clock**: `Clock` from `promisepilot/testing` whose time moves only on `advance(ms)` or
+  `runAll()`; it fires due timers in order and lets promise callbacks run between them.
+- **Due time**: the clock time at which a scheduled timer fires: `now()` when it was scheduled
+  plus its delay (negative or `NaN` delays count as 0).

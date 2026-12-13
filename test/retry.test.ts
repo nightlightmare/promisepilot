@@ -474,7 +474,8 @@ describe('reliability', () => {
     }
     expect(added).toBe(10_000)
     expect(balance).toBe(0)
-  })
+    // 10 000 sequential retries: counts listeners, not time, so a loaded machine must not fail it.
+  }, 30_000)
 
   it('produces no unhandled rejections on any cancellation path', async () => {
     const unhandled: unknown[] = []

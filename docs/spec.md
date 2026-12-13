@@ -77,7 +77,8 @@ const retryOn: {
 
 // ---------- Limiter ----------
 interface LimiterOptions {
-  concurrency?: number;                         // default Infinity
+  concurrency?: number                          // default Infinity
+       | ConcurrencyStrategy;                   // or aimd(...) (stage 2, §10)
   rate?: { limit: number; interval: number }    // e.g. 10 requests per 1000 ms, sliding window
        | RateStrategy;                          // or tokenBucket(...) (stage 2, §10)
   autoStart?: boolean;                          // default true
@@ -93,13 +94,24 @@ interface Limiter {
   onEmpty(): Promise<void>;
   readonly size: number;             // waiting
   readonly pending: number;          // running
-  setConcurrency(n: number): void;
+  readonly concurrency: number;      // current limit (adapts under aimd)
+  setConcurrency(n: number): void;   // on an aimd limiter: back to this fixed limit for good
 }
 function createLimiter(opts?: LimiterOptions): Limiter;
 
 // Token-bucket rate strategy (stage 2): a spec, every limiter gets its own bucket
 function tokenBucket(opts: { capacity: number; refillPerSec: number; initial?: number /* default capacity */ }): RateStrategy;
 type RateStrategy = (now: number) => (now: number) => number; // internal shape (ADR 20); build it with tokenBucket
+
+// Adaptive concurrency (stage 2): a spec, every limiter keeps its own limit
+function aimd(opts?: {
+  min?: number;                            // default 1
+  max?: number;                            // default 64
+  initial?: number;                        // default min
+  decrease?: number;                       // factor on overload; default 0.5
+  isOverload?: (err: unknown) => boolean;  // default retryOn.status(429, 503)
+}): ConcurrencyStrategy;
+type ConcurrencyStrategy = (set: (limit: number) => void) => <T>(task: Promise<T>) => Promise<T>; // internal shape (ADR 24)
 
 // Per-key limiter (stage 2): every key gets its own limiter with the same options
 function createKeyedLimiter<Key = string>(opts?: LimiterOptions & {
@@ -212,6 +224,7 @@ promisepilot/
 │  │  ├─ heap.ts           # priority queue (binary heap, stable by insertion order)
 │  │  ├─ window.ts         # RateStrategy type; sliding window for rate limit (ring buffer of timestamps)
 │  │  ├─ token-bucket.ts   # tokenBucket rate strategy (stage 2)
+│  │  ├─ aimd.ts           # ConcurrencyStrategy type; aimd adaptive concurrency (stage 2)
 │  │  ├─ keyed.ts          # createKeyedLimiter (stage 2)
 │  │  ├─ limiter.ts
 │  │  └─ map-limit.ts
@@ -234,11 +247,11 @@ promisepilot/
 
 - **Listener management.** Every `abort` subscription returns a `dispose`, which is called in `finally`. This is the main difference from many alternatives, where listeners pile up on a long-lived signal.
 - **`AbortSignal.any`** is used when available (Node 20.3+, modern browsers). Otherwise a custom implementation with proper cleanup is used. All supported Node versions (20+) have it, so the fallback is needed for older browsers (before Chrome 116, Safari 17.4, Firefox 124).
-- **Rate limit** is implemented as a sliding window over timestamps, not a token bucket. This keeps the behavior predictable and matches how APIs describe their limits ("no more than N per interval"). Since stage 2 a token bucket is available as an opt-in rate strategy (`rate: tokenBucket(...)`, §10); both implement one small internal `RateStrategy` interface, and every limiter creates its own rate state from the spec it is given.
+- **Rate limit** is implemented as a sliding window over timestamps, not a token bucket. This keeps the behavior predictable and matches how APIs describe their limits ("no more than N per interval"). Since stage 2 a token bucket is available as an opt-in rate strategy (`rate: tokenBucket(...)`, §10); both implement one small internal `RateStrategy` interface, and every limiter creates its own rate state from the spec it is given. Likewise `concurrency` takes a number or a `ConcurrencyStrategy` (`aimd(...)`, §10): every limiter creates its own adaptive state, which watches each task from its start and sets the limit.
 - **Priorities** are implemented with a binary heap; FIFO order is kept for equal priority (an insertion counter as the secondary key).
 - **Clock injection** allows testing without global fake timers and gives users the same tool.
 - **No Node APIs:** works in the browser, Deno, Bun, Workers.
-- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.2 kB (≤ 1.5 kB with `tokenBucket`), `createKeyedLimiter` ≤ 1.6 kB (with `createLimiter`), `createBreaker` ≤ 0.8 kB, `batch` ≤ 0.85 kB (stage-2 budgets: §10). A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
+- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.25 kB (1.2 kB until ADR 25; ≤ 1.5 kB with `tokenBucket`, ≤ 1.6 kB with `aimd`), `createKeyedLimiter` ≤ 1.6 kB (with `createLimiter`), `createBreaker` ≤ 0.8 kB, `batch` ≤ 0.85 kB (stage-2 budgets: §10). A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
 
 ## 6. Test plan
 
@@ -263,6 +276,7 @@ promisepilot/
   - `setConcurrency` on the fly;
   - `onIdle` and `onEmpty`;
   - aborting a queued task removes it from the queue, and no slot is lost;
+  - aimd: +1 per full round of successes up to `max`; an overload error sets `max(min, floor(current · decrease))`; a burst of N concurrent overload errors decreases once (once per in-flight generation); other errors change nothing; `setConcurrency` detaches it for good; every limiter and every key keeps its own limit; a simulated backend with a hidden capacity makes the limit converge to it and oscillate between about half of it and one above it;
   - token bucket: a full bucket bursts `capacity` starts, then one start per `1000 / refillPerSec` ms at the exact moment a token is available; refill starts at limiter creation with `initial` tokens; every limiter gets its own bucket from one spec; only real starts take tokens.
 - **keyed limiter:** every key gets its own limiter and rate state; idle keys are dropped after `idleTimeout` (counted from when the last task settled) and LRU first over `maxKeys`; busy keys never are (`size` may exceed `maxKeys` until they are idle); `delete` clears and forgets a key; no timer is pending, whatever the keys do.
 - **debounce/throttle/latest/dedupe:**
@@ -277,6 +291,7 @@ promisepilot/
 - Random task schedules (durations, priorities, abort moments) are generated for the limiter. Invariants: concurrency and rate are never violated, every task settles with exactly one outcome, `size + pending` converges to 0.
 - Token bucket: with random capacities, (fractional) refill rates, `initial` and arrival times, any window of length `t` holds at most `capacity + refillPerSec·t` starts; after any history and any idle time, at most `capacity` tasks start at once.
 - Keyed limiter: with random runs, `get`s, `delete`s and abort moments over a few keys and random `maxKeys` and `idleTimeout`, no key ever runs more than `concurrency` tasks at once and never on two limiters at once (a busy key is never dropped), every task settles once, and every key is dropped once idle long enough.
+- AIMD: with random `min`, `max`, `decrease` and sequences of successes, overload errors and other errors, the limit stays in `[min, max]`, no task starts while `concurrency` tasks already run, and a burst of concurrent overload errors decreases the limit exactly once.
 - For `latest`, with random sequences of calls and response times, the final value always corresponds to the last call.
 
 ### 6.3 Leaks and reliability
@@ -477,7 +492,7 @@ MIT © Your Name
 Designed with the maintainer in issues #13–#18; the decisions below are final. Shared rules for every stage-2 feature:
 
 - Each feature ships as its own minor release (one feature per release).
-- The root entry re-exports everything; the whole-package budget is **6.5 kB** min+gzip (ADR 15). Every feature has its own budget for its typical import; `createLimiter()` stays ≤ 1.2 kB.
+- The root entry re-exports everything; the whole-package budget is **6.5 kB** min+gzip (ADR 15). Every feature has its own budget for its typical import; `createLimiter()` stays ≤ 1.2 kB (1.25 kB since AIMD: the `concurrency` getter and the generic strategy hook, ADR 25).
 - Limiter extensions are opt-in objects and factories, never new branches inside `createLimiter`, so unused code is tree-shaken.
 - Each feature updates this spec, adds ADRs, glossary terms, a README section and a changeset. Same test bar as the MVP: unit tests on the manual clock, fast-check properties for invariants, listener-leak and unhandled-rejection coverage on every cancellation path, `expectTypeOf` type tests, 100% coverage, dist smoke on Node 20, Bun and Deno.
 
@@ -571,7 +586,7 @@ interface KeyedLimiter<Key> {
 - No built-in global limit across keys; the README shows composing with a shared `createLimiter`.
 - Budget: `createKeyedLimiter()` ≤ 1.6 kB including `createLimiter` (1 499 B at release; the whole `./limiter` subpath ≤ 2.1 kB, ADR 23). Details the issue left open are in ADR 22: idle time counts from when the key's last task settled (or `get` touched it), `get` and `run` count as use for LRU, expired keys are dropped at the next call rather than by a timer (so an idle keyed limiter keeps nothing alive), a dropped key's limiter state (paused, `setConcurrency`, rate) is forgotten, an already aborted signal does not create the key, and options are validated at creation.
 
-#### Adaptive concurrency, AIMD (#17, planned)
+#### Adaptive concurrency, AIMD (#17, implemented)
 
 ```ts
 // promisepilot/limiter
@@ -592,7 +607,7 @@ createLimiter({ concurrency: aimd({ max: 32 }) });
 - `Limiter` gets a readonly `concurrency` getter (current limit); `setConcurrency` on an AIMD limiter switches it back to a fixed limit.
 - Like rate strategies, `aimd()` is a spec; each limiter keeps its own state.
 - Tests: a simulated backend with a hidden capacity: the limit converges to and oscillates around it; a burst of N concurrent overload errors decreases once.
-- Budget: `aimd` adds ≤ 0.35 kB to a typical `createLimiter` import.
+- Budget: `aimd` adds ≤ 0.35 kB to a typical `createLimiter` import (304 B at release; `createLimiter` + `aimd` ≤ 1.6 kB; `createLimiter()` itself ≤ 1.25 kB and the whole `./limiter` subpath ≤ 2.45 kB, ADR 25). Details the issue left open are in ADR 24: `ConcurrencyStrategy` is `(set) => watch` with an internal shape, the limit is an integer (successes are counted and +1 is added after `current` of them, with no floating-point drift), a generation is bumped by every decrease and a task can decrease only in the generation it started in, successes always count, a throwing `isOverload` counts as overload (as in the breaker), `setConcurrency` detaches AIMD for good, and options are validated in `aimd()`.
 
 #### Hedged requests (#18, planned)
 

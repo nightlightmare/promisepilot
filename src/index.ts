@@ -19,10 +19,13 @@ export {
   type RetryOptions,
 } from './retry/index'
 export {
+  aimd,
   createKeyedLimiter,
   createLimiter,
   mapLimit,
   tokenBucket,
+  type AimdOptions,
+  type ConcurrencyStrategy,
   type KeyedLimiter,
   type KeyedLimiterOptions,
   type Limiter,

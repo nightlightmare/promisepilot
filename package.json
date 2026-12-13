@@ -175,7 +175,7 @@
       "path": "dist/limiter.js",
       "import": "{ createLimiter }",
       "gzip": true,
-      "limit": "1.2 kB"
+      "limit": "1.25 kB"
     },
     {
       "name": "./limiter: createLimiter() + tokenBucket()",
@@ -183,6 +183,13 @@
       "import": "{ createLimiter, tokenBucket }",
       "gzip": true,
       "limit": "1.5 kB"
+    },
+    {
+      "name": "./limiter: createLimiter() + aimd()",
+      "path": "dist/limiter.js",
+      "import": "{ createLimiter, aimd }",
+      "gzip": true,
+      "limit": "1.6 kB"
     },
     {
       "name": "./limiter: createKeyedLimiter()",
@@ -195,7 +202,7 @@
       "name": "./limiter (whole subpath)",
       "path": "dist/limiter.js",
       "gzip": true,
-      "limit": "2.1 kB"
+      "limit": "2.45 kB"
     },
     {
       "name": "./timing: debounceAsync()",

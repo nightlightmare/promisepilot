@@ -86,6 +86,26 @@ const checkLimiter = async (m) => {
   await assert.rejects(keyed.run('d', task, { signal: AbortSignal.abort() }), m.AbortError)
   assert.equal(keyed.size, 1)
   assert.throws(() => m.createKeyedLimiter({ maxKeys: 0 }), RangeError)
+  // AIMD: +1 per full round of successes, halves once on a burst of 429s; each limiter has its own.
+  const spec = m.aimd({ initial: 4 })
+  const adaptive = m.createLimiter({ concurrency: spec })
+  assert.equal(adaptive.concurrency, 4)
+  await Promise.all(Array.from({ length: 4 }, () => adaptive.run(task)))
+  assert.equal(adaptive.concurrency, 5)
+  const tooMany = Object.assign(new Error('429'), { status: 429 })
+  const overloaded = Array.from({ length: 5 }, () =>
+    assert.rejects(
+      adaptive.run(() => Promise.reject(tooMany)),
+      (error) => error === tooMany,
+    ),
+  )
+  await Promise.all(overloaded)
+  assert.equal(adaptive.concurrency, 2)
+  assert.equal(m.createLimiter({ concurrency: spec }).concurrency, 4)
+  adaptive.setConcurrency(3)
+  await assert.rejects(adaptive.run(() => Promise.reject(tooMany)))
+  assert.equal(adaptive.concurrency, 3)
+  assert.throws(() => m.aimd({ min: 0 }), RangeError)
 }
 const checkTiming = async (m) => {
   const search = m.debounceAsync(async (q, signal) => {

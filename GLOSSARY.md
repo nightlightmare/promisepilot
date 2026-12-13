@@ -32,6 +32,17 @@
 - **Token bucket**: the rate strategy made by `tokenBucket`. Every start takes one **token**;
   tokens **refill** continuously at `refillPerSec` (fractions count) up to `capacity`, which is
   the largest burst. A waiting task starts the moment the next whole token is available.
+- **Concurrency strategy**: a spec passed as `concurrency` instead of a number
+  (`ConcurrencyStrategy`, made by `aimd`). It holds no state: every limiter creates its own
+  **adaptive limit** from it, which watches every task from its start and sets the limiter's
+  `concurrency` as tasks settle.
+- **AIMD**: additive increase, multiplicative decrease, the concurrency strategy made by `aimd`.
+  Every success adds `1 / current` to the limit (+1 per full **round** of `current` successes, up
+  to `max`); an **overload error** (one `isOverload` matches: status 429 or 503 by default) sets
+  it to `max(min, floor(current · decrease))`.
+- **In-flight generation**: the tasks that started since an adaptive limit last decreased. Only
+  an overload error of a task in the current generation decreases the limit (and starts a new
+  generation), so a burst of concurrent overload errors decreases it once.
 - **Keyed limiter**: object created by `createKeyedLimiter` that gives every **key** (a user,
   tenant, host…; any `Map` key) its own **key limiter**, a plain limiter created on demand with the
   same options and its own rate state.

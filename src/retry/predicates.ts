@@ -15,6 +15,16 @@ type ErrorLike = {
   response?: { status?: unknown }
 }
 
+/** HTTP status on the error (`status`, `statusCode` or `response.status`); see `retryOn.status`. */
+export const status =
+  (...codes: number[]): Predicate =>
+  (err) => {
+    const e = err as ErrorLike | null | undefined
+    if (!e || typeof e != 'object') return false
+    const s = e.status ?? e.statusCode ?? e.response?.status
+    return (codes.length ? codes : [408, 425, 429, 500, 502, 503, 504]).includes(s as number)
+  }
+
 /** Ready-made `shouldRetry` predicates. */
 export const retryOn: {
   /** Network failures: fetch `TypeError`s, transient socket error codes, and timeouts. */
@@ -33,14 +43,7 @@ export const retryOn: {
       NETWORK_CODE.test(String(e.code ?? e.cause?.code))
     )
   },
-  status:
-    (...codes) =>
-    (err) => {
-      const e = err as ErrorLike | null | undefined
-      if (!e || typeof e != 'object') return false
-      const s = e.status ?? e.statusCode ?? e.response?.status
-      return (codes.length ? codes : [408, 425, 429, 500, 502, 503, 504]).includes(s as number)
-    },
+  status,
   any:
     (...preds) =>
     (err) =>

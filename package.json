@@ -8,6 +8,7 @@
     "abortsignal",
     "async",
     "backoff",
+    "circuit-breaker",
     "concurrency",
     "debounce",
     "exponential-backoff",
@@ -75,6 +76,16 @@
       "require": {
         "types": "./dist/timing.d.cts",
         "default": "./dist/timing.cjs"
+      }
+    },
+    "./breaker": {
+      "import": {
+        "types": "./dist/breaker.d.ts",
+        "default": "./dist/breaker.js"
+      },
+      "require": {
+        "types": "./dist/breaker.d.cts",
+        "default": "./dist/breaker.cjs"
       }
     },
     "./testing": {
@@ -172,6 +183,19 @@
       "path": "dist/timing.js",
       "gzip": true,
       "limit": "1.2 kB"
+    },
+    {
+      "name": "./breaker: createBreaker()",
+      "path": "dist/breaker.js",
+      "import": "{ createBreaker }",
+      "gzip": true,
+      "limit": "0.7 kB"
+    },
+    {
+      "name": "./breaker (whole subpath)",
+      "path": "dist/breaker.js",
+      "gzip": true,
+      "limit": "0.75 kB"
     },
     {
       "name": "./testing (whole subpath)",

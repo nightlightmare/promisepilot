@@ -29,6 +29,9 @@
 - **Shared signal**: one `AbortSignal` passed to many `run` calls. A limiter adds a single
   `abort` listener per shared signal, not one per task, and removes it when no task using it is
   queued or running.
+- **Fixed window**: rate-limit rule (p-queue's `interval`) that resets the count at every
+  `interval` boundary; unlike a sliding window it can allow up to `2 × limit` starts in one
+  `interval` across a boundary.
 - **Priority**: number given to `run`/`wrap`; higher starts first, ties start in insertion order.
 - **Paused**: a limiter that starts no queued tasks until `resume()` (`pause()` or
   `autoStart: false`).

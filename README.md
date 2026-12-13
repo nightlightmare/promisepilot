@@ -206,6 +206,8 @@ Cancellation through `signal`:
 
 Many tasks can share one `signal` cheaply: the limiter adds a single `abort` listener per signal, whatever the number of tasks using it, and removes it once none of them is queued or running.
 
+The `rate` window slides: any `interval` ms span holds at most `limit` starts. p-queue's `interval`/`intervalCap` uses fixed windows instead, which can let up to twice `intervalCap` starts through around a window boundary.
+
 #### `mapLimit(items, limit, fn, opts?)`
 
 Calls `fn(item, index, signal)` for every item of an `Iterable` or `AsyncIterable`, at most `limit` at a time, and resolves with the results in input order. Items are pulled lazily as slots free up, so infinite iterables are fine.
@@ -242,6 +244,8 @@ A ready-made manual clock (`promisepilot/testing`) is planned.
 | `pLimit(4)(fn)`                                      | `createLimiter({ concurrency: 4 }).run(fn)`                              |
 | `new PQueue({ concurrency, intervalCap, interval })` | `createLimiter({ concurrency, rate: { limit: intervalCap, interval } })` |
 | `pMap(items, fn, { concurrency })`                   | `mapLimit(items, concurrency, fn)`                                       |
+
+Note that p-queue's `interval` is a fixed window, while promisepilot's `rate` is a sliding window: it never lets more than `limit` starts into any `interval` ms, so the same settings may start some tasks a little later than p-queue around its window boundaries.
 
 ## License
 

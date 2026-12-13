@@ -51,3 +51,4 @@ export {
   type BreakerState,
 } from './breaker/index'
 export { batch, type BatchedFn, type BatchOptions } from './batch/index'
+export { hedge, hedged, type HedgeOptions, type PercentileDelay } from './hedge/index'

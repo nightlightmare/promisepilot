@@ -201,6 +201,44 @@ const checkBatch = async (m) => {
   assert.equal(await flushed, 10)
   assert.throws(() => m.batch(async () => [], { maxSize: 0 }), RangeError)
 }
+const checkHedge = async (m) => {
+  // A slow primary is beaten by its hedge and aborted.
+  let n = 0
+  const aborted = []
+  const slowFirst = (signal) =>
+    new Promise((resolve) => {
+      const i = n++
+      const t = setTimeout(() => resolve(i), i ? 1 : 1000)
+      signal.addEventListener('abort', () => {
+        clearTimeout(t)
+        aborted.push(i)
+      })
+    })
+  assert.equal(await m.hedge(slowFirst, { delay: 5 }), 1)
+  assert.deepEqual(aborted, [0])
+  const primary = new Error('primary')
+  await assert.rejects(
+    m.hedge(() => Promise.reject(primary), { delay: 1 }),
+    (error) => error === primary,
+  )
+  await assert.rejects(
+    m.hedge(async () => 1, { delay: 1, signal: AbortSignal.abort() }),
+    m.AbortError,
+  )
+  await assert.rejects(
+    m.hedge(async () => 1, { delay: -1 }),
+    RangeError,
+  )
+  const get = m.hedged(
+    async (id, signal) => {
+      assert.ok(signal instanceof AbortSignal)
+      return id * 2
+    },
+    { delay: { percentile: 95, initial: 5 }, maxHedges: 2 },
+  )
+  assert.deepEqual(await Promise.all([get(1), get(2)]), [2, 4])
+  assert.throws(() => m.hedged(async () => 1, { delay: 1, maxHedges: -1 }), RangeError)
+}
 const checkTesting = async (m) => {
   const clock = m.createManualClock({ now: 10 })
   const log = []
@@ -225,6 +263,7 @@ const checks = {
     await checkTiming(m)
     await checkBreaker(m)
     await checkBatch(m)
+    await checkHedge(m)
     await m.sleep(1)
     await assert.rejects(m.withTimeout(new Promise(() => {}), 1), m.TimeoutError)
     const { signal, dispose } = m.anySignal(AbortSignal.abort('r'))
@@ -236,6 +275,7 @@ const checks = {
   './timing': checkTiming,
   './breaker': checkBreaker,
   './batch': checkBatch,
+  './hedge': checkHedge,
   './testing': checkTesting,
 }
 

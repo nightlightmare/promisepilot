@@ -14,6 +14,8 @@
     "dataloader",
     "debounce",
     "exponential-backoff",
+    "hedge",
+    "hedged-requests",
     "p-limit",
     "p-retry",
     "promise",
@@ -98,6 +100,16 @@
       "require": {
         "types": "./dist/batch.d.cts",
         "default": "./dist/batch.cjs"
+      }
+    },
+    "./hedge": {
+      "import": {
+        "types": "./dist/hedge.d.ts",
+        "default": "./dist/hedge.js"
+      },
+      "require": {
+        "types": "./dist/hedge.d.cts",
+        "default": "./dist/hedge.cjs"
       }
     },
     "./testing": {
@@ -240,6 +252,26 @@
     {
       "name": "./batch (whole subpath)",
       "path": "dist/batch.js",
+      "gzip": true,
+      "limit": "0.9 kB"
+    },
+    {
+      "name": "./hedge: hedge()",
+      "path": "dist/hedge.js",
+      "import": "{ hedge }",
+      "gzip": true,
+      "limit": "0.7 kB"
+    },
+    {
+      "name": "./hedge: hedged()",
+      "path": "dist/hedge.js",
+      "import": "{ hedged }",
+      "gzip": true,
+      "limit": "0.8 kB"
+    },
+    {
+      "name": "./hedge (whole subpath)",
+      "path": "dist/hedge.js",
       "gzip": true,
       "limit": "0.9 kB"
     },

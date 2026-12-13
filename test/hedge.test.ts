@@ -2,7 +2,13 @@ import * as fc from 'fast-check'
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import type { Clock } from '../src/core/clock'
 import { TimeoutError } from '../src/core/errors'
-import { AbortError, hedge, hedged, type HedgeOptions, type PercentileDelay } from '../src/hedge/index'
+import {
+  AbortError,
+  hedge,
+  hedged,
+  type HedgeOptions,
+  type PercentileDelay,
+} from '../src/hedge/index'
 import * as root from '../src/index'
 import { createTestClock, flush, settle, type TestClock } from './helpers/clock'
 import { recorder } from './helpers/deferred'
@@ -295,7 +301,7 @@ describe('hedge: failures', () => {
 describe('hedge: cancellation', () => {
   it('an already aborted signal rejects without calling fn, adding a listener or a timer', async () => {
     const clock = createTestClock()
-    const fn = vi.fn(async () => 'x')
+    const fn = vi.fn<() => Promise<string>>(async () => 'x')
     const signal = AbortSignal.abort('why')
     const add = vi.spyOn(signal, 'addEventListener')
     const r = settle(hedge(fn, { delay: 10, signal, clock }))
@@ -432,7 +438,7 @@ describe('hedge: validation', () => {
   })
 
   it('does not call fn when the options are invalid', async () => {
-    const fn = vi.fn(async () => 1)
+    const fn = vi.fn<() => Promise<number>>(async () => 1)
     await expect(hedge(fn, { delay: -1 })).rejects.toThrow(RangeError)
     expect(fn).not.toHaveBeenCalled()
   })
@@ -645,7 +651,7 @@ describe('hedge: types', () => {
       initial: number
     }>()
 
-    const get = hedged(async (id: string, page: number, signal: AbortSignal) => `${id}${page}`, {
+    const get = hedged(async (id: string, page: number, _signal: AbortSignal) => `${id}${page}`, {
       delay: 1,
     })
     expectTypeOf(get).parameters.toEqualTypeOf<[id: string, page: number]>()
@@ -719,13 +725,15 @@ describe('hedge: properties', () => {
           expect(log.map((a) => a.at)).toEqual(
             Array.from({ length: want.started }, (_, i) => i * delay),
           )
-          if (want.winner >= 0) expect(r.value).toBe(`v${want.winner}`)
-          else expect((r.error as Error).message).toBe('e0')
-          log.forEach(({ signal }, i) => {
-            const inFlight = !want.ended.has(i)
-            expect(signal.aborted).toBe(inFlight)
-            if (inFlight) expect(signal.reason).toBeInstanceOf(AbortError)
-          })
+          const outcome = r.state == 'fulfilled' ? r.value : (r.error as Error).message
+          expect(outcome).toBe(want.winner >= 0 ? `v${want.winner}` : 'e0')
+          // Exactly the attempts still in flight are aborted, with an AbortError.
+          expect(log.map(({ signal }) => signal.aborted)).toEqual(
+            log.map((_, i) => !want.ended.has(i)),
+          )
+          expect(
+            log.every(({ signal }) => !signal.aborted || signal.reason instanceof AbortError),
+          ).toBe(true)
           expect(clock.timers).toBe(0)
         },
       ),

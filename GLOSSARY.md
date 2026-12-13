@@ -78,3 +78,13 @@
   succeed → closed; any fails → open again with a fresh reset timeout.
 - **Breaker generation**: the span between two state changes (or resets) of a breaker. A call only
   counts in the generation it started in.
+- **Batch**: the keys collected by a `batch` function and loaded with one call of `loadMany`. It
+  starts with its first call and is **dispatched** (handed to `loadMany`) after `maxWait` ms, when
+  it holds `maxSize` distinct keys, or on `flush()`.
+- **Batch window**: the `maxWait` ms from a batch's first call to its dispatch. Later calls do not
+  extend it.
+- **Batch key identity**: what `key(k)` returns (the key itself by default), compared with
+  SameValueZero. Callers with the same identity in one batch share one key in `loadMany` and its
+  result; nothing is cached across batches.
+- **Batch signal**: the signal `loadMany` gets. It aborts only when every caller of the batch has
+  aborted after dispatch.

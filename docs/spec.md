@@ -145,6 +145,18 @@ interface Breaker {
 function createBreaker(opts?: BreakerOptions): Breaker;
 class BreakerOpenError extends Error { retryAfter: number } // ms until half-open; 0 when half-open and full
 
+// ---------- Batching (stage 2, promisepilot/batch) ----------
+interface BatchOptions<K> {
+  maxSize?: number;              // distinct keys per batch; default 100
+  maxWait?: number;              // ms from the first call; default 0 = next macrotask
+  key?: (k: K) => unknown;       // identity for dedupe within a batch; default: the key (SameValueZero)
+  clock?: Clock;
+}
+type BatchedFn<K, V> = ((key: K, opts?: { signal?: AbortSignal }) => Promise<V>) & { flush(): void };
+function batch<K, V>(
+  loadMany: (keys: K[], signal: AbortSignal) => Promise<ReadonlyArray<V | Error> | ReadonlyMap<K, V | Error>>,
+  opts?: BatchOptions<K>): BatchedFn<K, V>;
+
 // ---------- Signal utilities ----------
 function anySignal(...signals: (AbortSignal | undefined)[]): { signal: AbortSignal; dispose(): void };
 ```
@@ -191,10 +203,12 @@ promisepilot/
 │  │  └─ dedupe.ts
 │  ├─ breaker/
 │  │  └─ breaker.ts        # createBreaker (stage 2)
+│  ├─ batch/
+│  │  └─ batch.ts          # batch (stage 2)
 │  ├─ testing/
 │  │  └─ manual-clock.ts
 │  └─ index.ts
-└─ package.json            # exports: ".", "./retry", "./limiter", "./timing", "./breaker", "./testing"
+└─ package.json            # exports: ".", "./retry", "./limiter", "./timing", "./breaker", "./batch", "./testing"
 ```
 
 **Key decisions:**
@@ -205,7 +219,7 @@ promisepilot/
 - **Priorities** are implemented with a binary heap; FIFO order is kept for equal priority (an insertion counter as the secondary key).
 - **Clock injection** allows testing without global fake timers and gives users the same tool.
 - **No Node APIs:** works in the browser, Deno, Bun, Workers.
-- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.2 kB, `createBreaker` ≤ 0.8 kB (stage-2 budgets: §10). A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
+- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.2 kB, `createBreaker` ≤ 0.8 kB, `batch` ≤ 0.85 kB (stage-2 budgets: §10). A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
 
 ## 6. Test plan
 
@@ -386,6 +400,7 @@ MIT © Your Name
     "./limiter": { "types": "./dist/limiter.d.ts", "import": "./dist/limiter.js", "require": "./dist/limiter.cjs" },
     "./timing":  { "types": "./dist/timing.d.ts",  "import": "./dist/timing.js",  "require": "./dist/timing.cjs" },
     "./breaker": { "types": "./dist/breaker.d.ts", "import": "./dist/breaker.js", "require": "./dist/breaker.cjs" },
+    "./batch":   { "types": "./dist/batch.d.ts",   "import": "./dist/batch.js",   "require": "./dist/batch.cjs" },
     "./testing": { "types": "./dist/testing.d.ts", "import": "./dist/testing.js", "require": "./dist/testing.cjs" }
   }
 }
@@ -473,7 +488,7 @@ class BreakerOpenError extends Error { retryAfter: number } // ms until half-ope
 - `retry` integration: the default `retryAfter` reads `BreakerOpenError.retryAfter` (still capped by `maxDelay`), so `retry(breaker.wrap(fn))` waits for half-open instead of hammering. `retryOn.network/status` do not match `BreakerOpenError`. The README documents the composition order.
 - Budget: `createBreaker()` ≤ 0.8 kB (0.7 kB in #13; raised in ADR 17). Details the issue left open are in ADR 16.
 
-#### Batching, DataLoader-like (#14, planned)
+#### Batching, DataLoader-like (#14, implemented)
 
 ```ts
 // promisepilot/batch
@@ -492,7 +507,7 @@ function batch<K, V>(
 - Identical keys within one batch are deduped and share the result. No cache across batches (compose with `dedupe` for that).
 - Results: an array aligned with `keys` (a length mismatch rejects every caller of that batch with a clear error), or a `Map` (a missing key rejects that caller). An `Error` instance in place of a value rejects only that caller (DataLoader convention).
 - Abort: a caller aborted before dispatch is removed from the pending batch; after dispatch it rejects at once, and the batch's signal aborts only when every caller of that batch has aborted.
-- Budget: `batch()` ≤ 0.6 kB.
+- Budget: `batch()` ≤ 0.85 kB (0.6 kB in #14; raised in ADR 19). Details the issue left open are in ADR 18: the window starts with the first call, `maxSize` counts distinct keys, an already aborted signal rejects without joining a batch, and the batch's signal aborts with the last caller's `AbortError`.
 
 #### Token bucket rate strategy (#15, planned)
 

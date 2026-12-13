@@ -6,7 +6,7 @@
 [![license](https://img.shields.io/npm/l/promisepilot)](./LICENSE)
 ![zero deps](https://img.shields.io/badge/dependencies-0-brightgreen)
 
-**Retry, rate limiting, concurrency, async debounce and timeouts with one coherent API built around `AbortSignal`.** Zero dependencies, under 4.5 kB min+gzip, runs everywhere.
+**Retry, rate limiting, concurrency, async debounce and timeouts with one coherent API built around `AbortSignal`.** Zero dependencies, under 5 kB min+gzip, runs everywhere.
 
 ```sh
 npm install promisepilot
@@ -14,10 +14,10 @@ npm install promisepilot
 
 Works in Node 20+, Bun, Deno, browsers and Workers. ESM and CommonJS, fully typed.
 
-> **Status: v0.5.** This release ships the core primitives, retry, the limiter (concurrency, rate
+> **Status:** pre-1.0; see the [changelog](./CHANGELOG.md) for release history. The package ships the core primitives, retry, the limiter (concurrency, rate
 > limit, priorities) with `mapLimit`, the timing helpers (`debounceAsync`, `throttleAsync`,
-> `latest`, `dedupe`), a circuit breaker (`createBreaker`) and a manual clock for tests
-> (`promisepilot/testing`).
+> `latest`, `dedupe`), a circuit breaker (`createBreaker`), DataLoader-like batching (`batch`)
+> and a manual clock for tests (`promisepilot/testing`).
 
 ## Why
 
@@ -137,6 +137,18 @@ try {
 }
 ```
 
+## Batching
+
+```ts
+import { batch } from 'promisepilot/batch'
+
+// getUser() calls made in the same tick become one request; a repeated id is sent once.
+// api.getUsers returns (User | Error)[] in the order of ids, or a Map<id, User>.
+const getUser = batch((ids: string[], signal: AbortSignal) => api.getUsers(ids, { signal }))
+
+const [alice, bob] = await Promise.all([getUser('alice'), getUser('bob', { signal })])
+```
+
 ## Composition
 
 Wrappers keep the function signature, so they nest in either order. The order decides what holds a
@@ -200,7 +212,7 @@ const res = await withTimeout((signal) => fetch(url, { signal }), 5000)
 
 ### `promisepilot`
 
-Everything below (retry, limiter, timing and breaker), plus `sleep`, `withTimeout`, `anySignal`, `AbortError`, `TimeoutError`, `QueueClearedError`, `defaultClock` and the `Clock` type.
+Everything below (retry, limiter, timing, breaker and batch), plus `sleep`, `withTimeout`, `anySignal`, `AbortError`, `TimeoutError`, `QueueClearedError`, `defaultClock` and the `Clock` type.
 
 #### `sleep(ms, opts?)`
 
@@ -371,6 +383,34 @@ How the states work:
 - **half-open**: up to `halfOpenMax` trial calls run; other calls reject with `BreakerOpenError` with `retryAfter: 0`. All trials succeed → closed; any trial fails → open again with a fresh `resetTimeout`. A neutral trial frees its place for another one.
 
 Calls only count in the state they started in: failures that settle after the breaker opened don't restart `resetTimeout`, and calls started before a `reset()` are ignored.
+
+### `promisepilot/batch`
+
+Exports `batch`, `AbortError` and the `BatchedFn` and `BatchOptions` types.
+
+#### `batch(loadMany, opts?)`
+
+Returns `load(key, { signal }?)`, which loads `key` through the next batch, and `load.flush()`, which dispatches the pending batch now. `loadMany(keys, signal)` is called once per batch with distinct keys and returns either an array of values aligned with `keys` or a `Map` from key to value.
+
+| Option    | Default        | Meaning                                                                                                                                          |
+| --------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `maxSize` | `100`          | Distinct keys per batch (integer ≥ 1 or `Infinity`). The call that fills a batch dispatches it at once.                                          |
+| `maxWait` | `0`            | ms from a batch's first call to its dispatch (finite, ≥ 0). `0` dispatches on the next macrotask, like DataLoader. Later calls do not extend it. |
+| `key`     | the key itself | `(key) => unknown`: identity for dedupe within a batch, compared with SameValueZero. The first caller's key is the one sent to `loadMany`.       |
+| `clock`   | global timers  | Timer source for `maxWait`, for tests.                                                                                                           |
+
+Invalid values throw `RangeError`. Results:
+
+- Callers of the same key in one batch share its result. Nothing is cached across batches; wrap `load` in `dedupe` with a `ttl` for that.
+- An `Error` in place of a value rejects that key's callers only. A key missing from a `Map` rejects its callers with `Error('batch: no result for a key')`.
+- An array of the wrong length (or a result that is neither an array nor a `Map`) rejects every caller of the batch with a `TypeError`; so does a `loadMany` that rejects or throws, with its error.
+
+Cancellation:
+
+- An already aborted `signal` rejects with `AbortError` at once; the key never joins a batch.
+- A caller aborted before dispatch rejects at once and leaves the batch (its key too, if no other caller waits for it). A batch left empty is never dispatched.
+- A caller aborted after dispatch rejects at once. The `signal` given to `loadMany` aborts only when every caller of that batch has aborted.
+- Every abort listener is removed when its caller settles.
 
 ## Testing your code
 

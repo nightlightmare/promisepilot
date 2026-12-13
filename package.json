@@ -57,6 +57,16 @@
         "default": "./dist/retry.cjs"
       }
     },
+    "./limiter": {
+      "import": {
+        "types": "./dist/limiter.d.ts",
+        "default": "./dist/limiter.js"
+      },
+      "require": {
+        "types": "./dist/limiter.d.cts",
+        "default": "./dist/limiter.cjs"
+      }
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -109,6 +119,19 @@
     {
       "name": "./retry (whole subpath)",
       "path": "dist/retry.js",
+      "gzip": true,
+      "limit": "1.7 kB"
+    },
+    {
+      "name": "./limiter: createLimiter()",
+      "path": "dist/limiter.js",
+      "import": "{ createLimiter }",
+      "gzip": true,
+      "limit": "1.2 kB"
+    },
+    {
+      "name": "./limiter (whole subpath)",
+      "path": "dist/limiter.js",
       "gzip": true,
       "limit": "1.7 kB"
     }

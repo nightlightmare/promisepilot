@@ -1,7 +1,6 @@
 import { defaultClock, type Clock } from '../core/clock'
 import { QueueClearedError, toAbortError } from '../core/errors'
 import { onAbort } from '../core/signals'
-import { guard } from '../timeout'
 import { count, fail } from './count'
 import { pop, push, remove, type HeapNode } from './heap'
 import { createWindow } from './window'
@@ -53,7 +52,7 @@ export interface Limiter {
 }
 
 interface Entry extends HeapNode {
-  go(): void
+  go(): unknown
   off(): void
   reject(error: unknown): void
 }
@@ -104,38 +103,35 @@ export function createLimiter(opts: LimiterOptions = {}): Limiter {
         }
         window.record(clock.now())
       }
-      const entry = pop(queue)!
-      entry.off()
       pending++
-      entry.go()
+      pop(queue)!.go()
     }
     notify()
   }
-  const done = () => {
-    pending--
-    drain()
-  }
-
   const run = <T>(fn: (signal: AbortSignal) => Promise<T>, o: RunOptions = {}): Promise<T> =>
     new Promise<T>((resolve, reject) => {
       const { signal } = o
       if (signal?.aborted) return reject(toAbortError(signal))
+      // One listener for the task's whole life: removes it from the queue while queued, rejects
+      // at once while running (the slot is held until `fn` settles). Removed when `fn` settles.
+      const off = onAbort(signal, () => {
+        if (remove(queue, entry)) notify()
+        reject(toAbortError(signal!))
+      })
       const entry: Entry = {
         p: o.priority ?? 0,
         s: seq++,
         i: -1,
+        off,
         reject,
-        go() {
-          const work = new Promise<T>((r) => r(fn(signal ?? new AbortController().signal)))
-          // Settles at once on abort; the slot is held until `fn` itself settles.
-          guard(work, undefined, signal, clock).then(resolve, reject)
-          work.then(done, done)
-        },
-        off: onAbort(signal, () => {
-          remove(queue, entry)
-          reject(toAbortError(signal!))
-          notify()
-        }),
+        go: () =>
+          new Promise<T>((r) => r(fn(signal ?? new AbortController().signal)))
+            .then(resolve, reject)
+            .then(() => {
+              off()
+              pending--
+              drain()
+            }),
       }
       push(queue, entry)
       drain()

@@ -17,7 +17,7 @@ Settled with the maintainer for all stage-2 features (issues #13–#18):
 - The whole-package budget is **6.5 kB** min+gzip (was 4.5 kB).
 - The root entry keeps re-exporting everything public (except `promisepilot/testing`).
 - Every stage-2 feature has its own `size-limit` budget for its typical import, as in ADR 8:
-  `createBreaker()` ≤ 0.7 kB (raised to 0.8 kB in ADR 17), `batch()` ≤ 0.6 kB (raised to 0.85 kB in ADR 19), `tokenBucket` adds ≤ 0.3 kB and `aimd` adds
+  `createBreaker()` ≤ 0.7 kB (raised to 0.8 kB in ADR 17), `batch()` ≤ 0.6 kB (raised to 0.85 kB in ADR 19), `tokenBucket` adds ≤ 0.3 kB (ADR 21: 110 B) and `aimd` adds
   ≤ 0.35 kB to a typical `createLimiter` import, `createKeyedLimiter()` ≤ 1.6 kB including
   `createLimiter`, `hedge()` ≤ 0.5 kB and `hedged()` with a percentile delay ≤ 0.8 kB.
 - `createLimiter()` stays ≤ 1.2 kB. Limiter extensions are opt-in objects and factories, never new

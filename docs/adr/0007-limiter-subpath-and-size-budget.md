@@ -1,6 +1,6 @@
 # 7. Limiter subpath and its size budget
 
-- Status: accepted
+- Status: accepted; the size budgets are superseded by ADR 8
 - Date: 2026-12-13
 
 ## Context

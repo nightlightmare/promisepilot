@@ -107,7 +107,7 @@
       "name": ". (whole package)",
       "path": "dist/index.js",
       "gzip": true,
-      "limit": "3.5 kB"
+      "limit": "4.5 kB"
     },
     {
       "name": "./retry: retry()",

@@ -180,7 +180,7 @@ promisepilot/
 - **Приоритеты** реализованы бинарной кучей, при равном приоритете соблюдается FIFO (счётчик вставки как вторичный ключ).
 - **Clock-инъекция** позволяет тестировать без глобальных fake timers и даёт пользователям тот же инструмент.
 - **Без Node API:** работает в браузере, Deno, Bun, Workers.
-- **Бюджет размера:** весь пакет ≤ 3,5 КБ min+gzip; `retry` отдельно ≤ 1,2 КБ.
+- **Бюджет размера** (min+gzip): весь пакет ≤ 4,5 КБ (было 3,5 КБ, изменено в ADR 8); `retry` ≤ 1,2 КБ, `createLimiter` ≤ 1,2 КБ. Бюджет модуля относится к типичному импорту (например, `import { retry } from 'promisepilot/retry'`); подпуть, импортированный целиком (с `retryOn`, `mapLimit`, классами ошибок), имеет свой отдельный лимит в `size-limit`.
 
 ## 6. Тест-план
 
@@ -242,7 +242,7 @@ Throughput limiter против `p-limit` и `p-queue` на 100 000 микроз
 [![bundle size](https://img.shields.io/bundlephobia/minzip/promisepilot)](https://bundlephobia.com/package/promisepilot)
 [![license](https://img.shields.io/npm/l/promisepilot)](./LICENSE)
 
-**Retry, rate limiting, concurrency, async debounce and timeouts — one coherent API built around `AbortSignal`.** Zero dependencies, ~3.5 kB, runs everywhere.
+**Retry, rate limiting, concurrency, async debounce and timeouts — one coherent API built around `AbortSignal`.** Zero dependencies, ≤ 4.5 kB, runs everywhere.
 
 ```bash
 npm i promisepilot

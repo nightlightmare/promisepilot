@@ -114,3 +114,16 @@
   result; nothing is cached across batches.
 - **Batch signal**: the signal `loadMany` gets. It aborts only when every caller of the batch has
   aborted after dispatch.
+- **Hedged request**: a call made by `hedge` or `hedged` that may run its function more than once
+  at the same time to cut tail latency. Only for idempotent operations.
+- **Primary**: the first attempt of a hedged request, started at once. Its error is the one the
+  call rejects with when every started attempt failed.
+- **Hedge**: an extra attempt of a hedged request, started `delay` ms after the previous attempt
+  started while no attempt has succeeded; at most `maxHedges` of them.
+- **Winner / loser**: the first attempt to succeed wins and the call resolves with its value; the
+  attempts still running then lose and are aborted. The winner's signal is never aborted.
+- **Hedge delay**: how long a hedged request waits before its next hedge: a fixed `delay`, or a
+  **percentile delay** read from the **latency window** of a `hedged` function.
+- **Latency window**: the ring buffer of the latest `window` winner latencies (each from its own
+  attempt's start to its success) a `hedged` function shares across its calls. Until it holds
+  `window / 5` of them, the delay is `initial`.

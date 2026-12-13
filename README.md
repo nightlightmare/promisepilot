@@ -6,7 +6,7 @@
 [![license](https://img.shields.io/npm/l/promisepilot)](./LICENSE)
 ![zero deps](https://img.shields.io/badge/dependencies-0-brightgreen)
 
-**Retry, rate limiting, concurrency, async debounce and timeouts with one coherent API built around `AbortSignal`.** Zero dependencies, under 5.5 kB min+gzip, runs everywhere.
+**Retry, rate limiting, concurrency, async debounce and timeouts with one coherent API built around `AbortSignal`.** Zero dependencies, under 6.5 kB min+gzip, runs everywhere.
 
 ```sh
 npm install promisepilot

@@ -126,6 +126,25 @@ function latest<A extends unknown[], T>(fn: (...args: [...A, AbortSignal]) => Pr
 function dedupe<A extends unknown[], T>(fn: (...args: A) => Promise<T>,
   opts?: { key?: (...args: A) => string; ttl?: number }): (...args: A) => Promise<T>;
 
+// ---------- Circuit breaker (stage 2, promisepilot/breaker) ----------
+interface BreakerOptions {
+  failureThreshold?: number;              // consecutive failures to open; default 5
+  resetTimeout?: number;                  // ms in open before half-open; default 30_000
+  halfOpenMax?: number;                   // trial calls allowed in half-open; default 1
+  isFailure?: (err: unknown) => boolean;  // default: every error except AbortError
+  clock?: Clock;
+}
+type BreakerState = 'closed' | 'open' | 'half-open';
+interface Breaker {
+  run<T>(fn: (signal: AbortSignal) => Promise<T>, opts?: { signal?: AbortSignal }): Promise<T>;
+  wrap<A extends unknown[], T>(fn: (...args: A) => Promise<T>): (...args: A) => Promise<T>;
+  readonly state: BreakerState;
+  subscribe(cb: (state: BreakerState) => void): () => void;
+  reset(): void;                          // force closed, clear counters
+}
+function createBreaker(opts?: BreakerOptions): Breaker;
+class BreakerOpenError extends Error { retryAfter: number } // ms until half-open; 0 when half-open and full
+
 // ---------- Signal utilities ----------
 function anySignal(...signals: (AbortSignal | undefined)[]): { signal: AbortSignal; dispose(): void };
 ```
@@ -142,6 +161,8 @@ const fetchUser = limiter.wrap(
 
 The limiter slot is held for the duration of all retries. If the slot should be freed during backoff, use the reverse order: `retryable(limiter.wrap(...))`. Both setups are described in the README.
 
+With a circuit breaker, `retry` goes outside: `retryable(breaker.wrap(fn))` counts every attempt and, by default, waits for `BreakerOpenError.retryAfter` (capped by `maxDelay`) instead of hammering an open breaker. The README documents both orders.
+
 ## 5. Architecture
 
 ```
@@ -149,7 +170,7 @@ promisepilot/
 ├─ src/
 │  ├─ core/
 │  │  ├─ clock.ts          # Clock { now(), setTimeout(), clearTimeout() }, defaultClock
-│  │  ├─ errors.ts         # AbortError, TimeoutError, RetryError, StopRetry, QueueClearedError
+│  │  ├─ errors.ts         # AbortError, TimeoutError, RetryError, StopRetry, QueueClearedError, BreakerOpenError
 │  │  ├─ signals.ts        # anySignal (with a fallback when AbortSignal.any is missing), throwIfAborted, onAbort with dispose
 │  │  └─ sleep.ts
 │  ├─ timeout.ts
@@ -168,8 +189,12 @@ promisepilot/
 │  │  ├─ throttle.ts
 │  │  ├─ latest.ts
 │  │  └─ dedupe.ts
+│  ├─ breaker/
+│  │  └─ breaker.ts        # createBreaker (stage 2)
+│  ├─ testing/
+│  │  └─ manual-clock.ts
 │  └─ index.ts
-└─ package.json            # exports: ".", "./retry", "./limiter", "./timing"
+└─ package.json            # exports: ".", "./retry", "./limiter", "./timing", "./breaker", "./testing"
 ```
 
 **Key decisions:**
@@ -180,7 +205,7 @@ promisepilot/
 - **Priorities** are implemented with a binary heap; FIFO order is kept for equal priority (an insertion counter as the secondary key).
 - **Clock injection** allows testing without global fake timers and gives users the same tool.
 - **No Node APIs:** works in the browser, Deno, Bun, Workers.
-- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.2 kB. A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
+- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.2 kB, `createBreaker` ≤ 0.7 kB (stage-2 budgets: §10). A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
 
 ## 6. Test plan
 
@@ -360,6 +385,7 @@ MIT © Your Name
     "./retry":   { "types": "./dist/retry.d.ts",   "import": "./dist/retry.js",   "require": "./dist/retry.cjs" },
     "./limiter": { "types": "./dist/limiter.d.ts", "import": "./dist/limiter.js", "require": "./dist/limiter.cjs" },
     "./timing":  { "types": "./dist/timing.d.ts",  "import": "./dist/timing.js",  "require": "./dist/timing.cjs" },
+    "./breaker": { "types": "./dist/breaker.d.ts", "import": "./dist/breaker.js", "require": "./dist/breaker.cjs" },
     "./testing": { "types": "./dist/testing.d.ts", "import": "./dist/testing.js", "require": "./dist/testing.cjs" }
   }
 }

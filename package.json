@@ -67,6 +67,16 @@
         "default": "./dist/limiter.cjs"
       }
     },
+    "./timing": {
+      "import": {
+        "types": "./dist/timing.d.ts",
+        "default": "./dist/timing.js"
+      },
+      "require": {
+        "types": "./dist/timing.d.cts",
+        "default": "./dist/timing.cjs"
+      }
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -134,6 +144,19 @@
       "path": "dist/limiter.js",
       "gzip": true,
       "limit": "1.7 kB"
+    },
+    {
+      "name": "./timing: debounceAsync()",
+      "path": "dist/timing.js",
+      "import": "{ debounceAsync }",
+      "gzip": true,
+      "limit": "0.9 kB"
+    },
+    {
+      "name": "./timing (whole subpath)",
+      "path": "dist/timing.js",
+      "gzip": true,
+      "limit": "1.2 kB"
     }
   ],
   "engines": {

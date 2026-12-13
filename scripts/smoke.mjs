@@ -61,10 +61,41 @@ const checkLimiter = async (m) => {
   assert.equal(await double(2), 4)
   assert.deepEqual(await m.mapLimit(countTo3(), 2, async (n, i) => n + i), [1, 3, 5])
 }
+const checkTiming = async (m) => {
+  const search = m.debounceAsync(async (q, signal) => {
+    assert.ok(signal instanceof AbortSignal)
+    return q.toUpperCase()
+  }, 5)
+  assert.deepEqual(await Promise.all([search('a'), search('ab')]), ['AB', 'AB'])
+  assert.equal(search.pending, false)
+  const rejecting = m.debounceAsync(async (q) => q, 5, { superseded: 'reject' })
+  const stale = assert.rejects(rejecting('a'), m.AbortError)
+  assert.equal(await rejecting('b'), 'b')
+  await stale
+  const throttled = m.throttleAsync(async (n) => n, 5)
+  assert.deepEqual(await Promise.all([throttled(1), throttled(2)]), [1, 2])
+  const load = m.latest(
+    (id, signal) =>
+      new Promise((resolve, reject) => {
+        const t = setTimeout(() => resolve(id), 5)
+        signal.addEventListener('abort', () => {
+          clearTimeout(t)
+          reject(signal.reason)
+        })
+      }),
+  )
+  const first = assert.rejects(load(1), m.AbortError)
+  assert.equal(await load(2), 2)
+  await first
+  let n = 0
+  const once = m.dedupe(async () => ++n)
+  assert.deepEqual(await Promise.all([once(), once()]), [1, 1])
+}
 const checks = {
   '.': async (m) => {
     await checkRetry(m)
     await checkLimiter(m)
+    await checkTiming(m)
     await m.sleep(1)
     await assert.rejects(m.withTimeout(new Promise(() => {}), 1), m.TimeoutError)
     const { signal, dispose } = m.anySignal(AbortSignal.abort('r'))
@@ -73,6 +104,7 @@ const checks = {
   },
   './retry': checkRetry,
   './limiter': checkLimiter,
+  './timing': checkTiming,
 }
 
 for (const [subpath, target] of Object.entries(pkg.exports)) {

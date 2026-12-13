@@ -434,6 +434,29 @@ describe('createBreaker: signal', () => {
     expect(breaker.state).toBe('closed')
   })
 
+  it('an already aborted signal rejects with AbortError without calling fn, and is neutral', async () => {
+    const breaker = createBreaker({ failureThreshold: 1 })
+    const fn = vi.fn<() => Promise<string>>(ok)
+    await expect(breaker.run(fn, { signal: AbortSignal.abort() })).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    expect(fn).not.toHaveBeenCalled()
+    expect(breaker.state).toBe('closed')
+  })
+
+  it('an already aborted signal does not use up a half-open trial place', async () => {
+    const clock = createTestClock()
+    const breaker = createBreaker({ failureThreshold: 1, resetTimeout: 100, clock })
+    await fail(breaker, 1)
+    await clock.advance(100)
+    expect(breaker.state).toBe('half-open')
+    await expect(breaker.run(ok, { signal: AbortSignal.abort() })).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    await expect(breaker.run(ok)).resolves.toBe('ok')
+    expect(breaker.state).toBe('closed')
+  })
+
   it('an open breaker rejects with BreakerOpenError whatever the signal', async () => {
     const breaker = createBreaker({ failureThreshold: 1 })
     await fail(breaker, 1)

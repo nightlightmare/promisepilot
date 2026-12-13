@@ -205,7 +205,7 @@ promisepilot/
 - **Priorities** are implemented with a binary heap; FIFO order is kept for equal priority (an insertion counter as the secondary key).
 - **Clock injection** allows testing without global fake timers and gives users the same tool.
 - **No Node APIs:** works in the browser, Deno, Bun, Workers.
-- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.2 kB, `createBreaker` ≤ 0.7 kB (stage-2 budgets: §10). A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
+- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.2 kB, `createBreaker` ≤ 0.8 kB (stage-2 budgets: §10). A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
 
 ## 6. Test plan
 
@@ -471,7 +471,7 @@ class BreakerOpenError extends Error { retryAfter: number } // ms until half-ope
 - Half-open: up to `halfOpenMax` trial calls run; extra calls reject with `BreakerOpenError`. All trials succeed → closed; any trial failure → open again with a fresh `resetTimeout`.
 - `subscribe` instead of an EventEmitter; listeners are isolated (one throwing does not break others).
 - `retry` integration: the default `retryAfter` reads `BreakerOpenError.retryAfter` (still capped by `maxDelay`), so `retry(breaker.wrap(fn))` waits for half-open instead of hammering. `retryOn.network/status` do not match `BreakerOpenError`. The README documents the composition order.
-- Budget: `createBreaker()` ≤ 0.7 kB. Details the issue left open are in ADR 16.
+- Budget: `createBreaker()` ≤ 0.8 kB (0.7 kB in #13; raised in ADR 17). Details the issue left open are in ADR 16.
 
 #### Batching, DataLoader-like (#14, planned)
 

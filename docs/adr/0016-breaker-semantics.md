@@ -36,12 +36,12 @@ with `opts.signal`. `createBreaker()` must stay within 0.7 kB min+gzip.
   default `retryAfter` returns `undefined` for `0`, so it falls back to its backoff instead of
   retrying at once. The error is matched by `name`, so `retry` does not bundle the class.
 - **Signal.** `fn` gets `opts.signal` itself or, without one, a fresh signal that never aborts
-  (like the limiter, ADR 5). The breaker does not react to the signal on its own: it has no wait of
-  its own to interrupt, it does not reject early, and an already aborted signal does not stop `fn`
-  from being called. `fn` reacts to the signal, and the `AbortError` it rejects with is neutral by
-  default. An early rejection (`AbortError` at once, like `limiter.run`) costs about 130 B
-  (`toAbortError` with its error classes and the listener), which does not fit the 0.7 kB budget.
-  Without own listeners the breaker can never leak one.
+  (like the limiter, ADR 5). An already aborted signal rejects with `AbortError` without calling
+  `fn` (maintainer decision on PR review: an aborted signal must never start work), and it does not
+  use up a half-open trial place. Later aborts are left to `fn`: the breaker has no wait of its own
+  to interrupt and adds no listener, so it can never leak one. The `AbortError` is neutral by
+  default. The check costs about 95 B (`toAbortError` and its error classes), so the budget moves
+  to 0.8 kB (ADR 17).
 - **`subscribe`.** Listeners are called synchronously, in subscription order, only when the state
   actually changes (`reset()` while closed clears the count silently). A throwing listener does
   not stop the others or the breaker; its error is rethrown in a microtask, like an `EventTarget`

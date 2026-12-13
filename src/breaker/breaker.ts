@@ -1,6 +1,7 @@
 import type { Clock } from '../core/clock'
 import { BreakerOpenError } from '../core/errors'
 import { delay, int } from '../core/range'
+import { throwIfAborted } from '../core/signals'
 
 export type BreakerState = 'closed' | 'open' | 'half-open'
 
@@ -24,8 +25,9 @@ export interface Breaker {
   /**
    * Calls `fn` and settles with its result, unless the breaker is open (or half-open with every
    * trial place taken): then it rejects at once with `BreakerOpenError` and `fn` is not called.
-   * `fn` gets `opts.signal` or, without one, a signal that never aborts. The breaker does not
-   * react to the signal itself: `fn` does, and an `AbortError` from it is not a failure by default.
+   * `fn` gets `opts.signal` or, without one, a signal that never aborts. An already aborted signal
+   * rejects with `AbortError` without calling `fn`; later aborts are left to `fn`. An `AbortError`
+   * is not a failure by default.
    */
   run<T>(fn: (signal: AbortSignal) => Promise<T>, opts?: { signal?: AbortSignal }): Promise<T>
   /** Wraps `fn` so that every call goes through `run`. The signature is kept. */
@@ -111,7 +113,11 @@ export function createBreaker(opts: BreakerOptions = {}): Breaker {
     }
     if (state != 'closed') trials++
     const g = gen
-    return new Promise<T>((r) => r(fn(signal ?? new AbortController().signal))).then(
+    return new Promise<T>((r) => {
+      // An already aborted signal never reaches fn; the AbortError is neutral, like any other.
+      throwIfAborted(signal)
+      r(fn(signal ?? new AbortController().signal))
+    }).then(
       (value) => {
         record(g, PASSED)
         return value

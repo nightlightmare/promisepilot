@@ -189,13 +189,13 @@
       "path": "dist/breaker.js",
       "import": "{ createBreaker }",
       "gzip": true,
-      "limit": "0.7 kB"
+      "limit": "0.8 kB"
     },
     {
       "name": "./breaker (whole subpath)",
       "path": "dist/breaker.js",
       "gzip": true,
-      "limit": "0.75 kB"
+      "limit": "0.85 kB"
     },
     {
       "name": "./testing (whole subpath)",

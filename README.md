@@ -14,9 +14,9 @@ npm install promisepilot
 
 Works in Node 20+, Bun, Deno, browsers and Workers. ESM and CommonJS, fully typed.
 
-> **Status: v0.3.** This release ships the core primitives, retry, the limiter (concurrency, rate
-> limit, priorities) with `mapLimit`, and the timing helpers (`debounceAsync`, `throttleAsync`,
-> `latest`, `dedupe`). A ready-made manual clock (`promisepilot/testing`) is planned next.
+> **Status: v0.4.** This release ships the core primitives, retry, the limiter (concurrency, rate
+> limit, priorities) with `mapLimit`, the timing helpers (`debounceAsync`, `throttleAsync`,
+> `latest`, `dedupe`) and a manual clock for tests (`promisepilot/testing`).
 
 ## Why
 
@@ -258,7 +258,7 @@ Calls `fn(item, index, signal)` for every item of an `Iterable` or `AsyncIterabl
 
 Exports `debounceAsync`, `throttleAsync`, `latest`, `dedupe`, `AbortError` and the `DebouncedFn`, `DebounceOptions`, `ThrottleOptions` and `DedupeOptions` types.
 
-`debounceAsync`, `throttleAsync` and `latest` call `fn(...args, signal)`: declare the `signal` as the last parameter of `fn` (name it `_signal` if you don't use it) so TypeScript can infer the arguments of the returned function. The signal aborts with `AbortError` when the invocation is superseded or cancelled.
+`debounceAsync`, `throttleAsync` and `latest` call `fn(...args, signal)`. The signal aborts with `AbortError` when the invocation is superseded or cancelled; pass it on to `fetch` and friends so superseded work is really cancelled. If `fn` doesn't need it, leave the parameter out: `debounceAsync(async (q: string) => …, 300)` returns a function of `(q: string)`. A function with optional or rest parameters must declare the `signal` as its last parameter, because it would otherwise receive the signal in one of them; TypeScript rejects it until it does.
 
 A newer invocation always **supersedes** one that is still running: its signal aborts and its result or error is ignored, so a stale result never resolves a caller.
 
@@ -302,39 +302,162 @@ Calls with the same key that overlap share one call of `fn`. Errors are never ca
 
 ## Testing your code
 
-Pass your own `clock` and `random` to drive time and jitter without global fake timers:
+Every function that waits takes a `clock` option. Pass the manual clock from `promisepilot/testing` and drive time yourself, without global fake timers:
 
 ```ts
-import { createLimiter, debounceAsync, retry, type Clock } from 'promisepilot'
+import { createLimiter, debounceAsync, retry } from 'promisepilot'
+import { createManualClock } from 'promisepilot/testing'
 
-const clock: Clock = {
-  now: () => now,
-  setTimeout: (fn, ms) => schedule(fn, ms),
-  clearTimeout: (id) => unschedule(id),
-}
-await retry(fn, { clock, random: () => 0.5 })
+const clock = createManualClock()
 const limiter = createLimiter({ rate: { limit: 1, interval: 1000 }, clock })
+
+const first = limiter.run(task)
+const second = limiter.run(task)
+await clock.advance(1000) // the second task starts at t = 1000
+
 const search = debounceAsync(fetchResults, 300, { clock })
+const results = search('query')
+await clock.advance(300) // the debounced call runs now
+
+// Run retry pauses to completion; `random` makes jitter deterministic.
+const done = retry(flakyTask, { clock, random: () => 0.5 })
+await clock.runAll()
 ```
 
-A ready-made manual clock (`promisepilot/testing`) is planned.
+Always `await` `advance` and `runAll`: between timers they let pending promise callbacks run, so a follow-up timer (the next retry pause, the next queued task) is scheduled and fires within the same call when it is due.
+
+### `promisepilot/testing`
+
+Exports `createManualClock` and the `ManualClock`, `ManualClockOptions` and `Clock` types. It is not re-exported from `promisepilot`, so it never ends up in production bundles.
+
+#### `createManualClock(opts?)`
+
+Returns a `ManualClock`: a `Clock` whose time starts at `opts.now` (default `0`) and only moves when you say so.
+
+- `advance(ms)`: moves time forward by `ms` (finite, ≥ 0, else `RangeError`), firing every timer due on the way in due-time order (scheduling order on ties), with `now()` at each timer's due time. Returns a promise; rejects with the error a timer throws.
+- `runAll()`: fires every scheduled timer, including the ones they schedule, until none is left; time ends at the last one. Rejects after 10 000 timers, so a timer that keeps rescheduling itself fails the test instead of hanging it.
+- `timers`: number of timers scheduled and not yet fired or cleared; `0` means nothing was left behind.
+- `now()`, `setTimeout(fn, ms)`, `clearTimeout(id)`: the `Clock` interface. Negative and `NaN` delays count as `0`.
+
+The clock yields to the real event loop (`setImmediate`, or `setTimeout(0)` where it is missing), so don't combine it with global fake timers. It only drives the timers of functions you pass it to.
 
 ## Migrating
 
-| From                                                 | To                                                                       |
-| ---------------------------------------------------- | ------------------------------------------------------------------------ |
-| `pRetry(fn, { retries })`                            | `retry(fn, { retries })`                                                 |
-| `pTimeout(promise, { milliseconds })`                | `withTimeout(promise, milliseconds)`                                     |
-| `delay(ms)`                                          | `sleep(ms)`                                                              |
-| `pLimit(4)(fn)`                                      | `createLimiter({ concurrency: 4 }).run(fn)`                              |
-| `new PQueue({ concurrency, intervalCap, interval })` | `createLimiter({ concurrency, rate: { limit: intervalCap, interval } })` |
-| `pMap(items, fn, { concurrency })`                   | `mapLimit(items, concurrency, fn)`                                       |
-| `debounce(asyncFn, 300)` (lodash)                    | `debounceAsync(asyncFn, 300)`                                            |
-| `pDebounce(fn, 300)`                                 | `debounceAsync(fn, 300)`                                                 |
+promisepilot is an independent library, not a fork or a drop-in replacement of the packages below. Its functions cover the same jobs with different defaults and a shared cancellation model, so moving over is mostly mechanical but worth a look at the notes.
 
-When moving a debounced function over, add a trailing `signal: AbortSignal` parameter to it (see [`promisepilot/timing`](#promisepilottiming)) and pass it to `fetch` so superseded requests are really cancelled.
+| From                                                      | To                                                                       |
+| --------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `pRetry(fn, { retries })`                                 | `retry(fn, { retries })`                                                 |
+| `pTimeout(promise, { milliseconds })`                     | `withTimeout(promise, milliseconds)`                                     |
+| `delay(ms)`                                               | `sleep(ms)`                                                              |
+| `pLimit(4)(fn)`                                           | `createLimiter({ concurrency: 4 }).run(fn)`                              |
+| `new PQueue({ concurrency, intervalCap, interval })`      | `createLimiter({ concurrency, rate: { limit: intervalCap, interval } })` |
+| `pMap(items, fn, { concurrency })`                        | `mapLimit(items, concurrency, fn)`                                       |
+| `pThrottle({ limit, interval })(fn)`                      | `createLimiter({ rate: { limit, interval } }).wrap(fn)`                  |
+| `pDebounce(fn, 300)` or `debounce(asyncFn, 300)` (lodash) | `debounceAsync(fn, 300)`                                                 |
 
-Note that p-queue's `interval` is a fixed window, while promisepilot's `rate` is a sliding window: it never lets more than `limit` starts into any `interval` ms, so the same settings may start some tasks a little later than p-queue around its window boundaries.
+### From `p-retry`
+
+```ts
+// Before
+import pRetry, { AbortError } from 'p-retry'
+await pRetry((attempt) => getReport(attempt), { retries: 5, minTimeout: 500, onFailedAttempt })
+
+// After
+import { retry, StopRetry } from 'promisepilot'
+await retry(({ attempt, signal }) => getReport(attempt, { signal }), {
+  retries: 5,
+  minDelay: 500,
+  jitter: 'none',
+  onRetry,
+})
+```
+
+| `p-retry`                                      | promisepilot                                                                                  |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `retries` (default `10`)                       | `retries` (default `3`)                                                                       |
+| `minTimeout` (default `1000`)                  | `minDelay` (default `200`)                                                                    |
+| `maxTimeout` (default `Infinity`)              | `maxDelay` (default `30_000`)                                                                 |
+| `factor` (default `2`)                         | `factor` (default `2`)                                                                        |
+| `randomize: false` (default) / `true`          | `jitter: 'none'` / `'full'` (default), `'equal'` or `'decorrelated'`                          |
+| `maxRetryTime`                                 | `totalTimeout` (rejects with `TimeoutError` and also stops a running attempt)                 |
+| `shouldRetry({ error, attemptNumber, … })`     | `shouldRetry(error, { attempt, retriesLeft, elapsed })`                                       |
+| `onFailedAttempt({ error, attemptNumber, … })` | `onRetry(error, { attempt, retriesLeft, elapsed, delay })`, only when another attempt follows |
+| `throw new AbortError(error)`                  | `throw new StopRetry(message, { cause: error })`                                              |
+| `signal`                                       | `signal`; the attempt also gets a `signal` that aborts with the run                           |
+| `input(attemptNumber)`                         | `fn({ attempt, retriesLeft, elapsed, signal })`                                               |
+| rejects with the last error                    | rejects with `RetryError` (`attempts`, last error as `cause`) when retries run out            |
+
+Other differences: promisepilot retries every error unless `shouldRetry` says otherwise (p-retry never retries non-network `TypeError`s; use `shouldRetry: retryOn.network()` for network errors only), honours `Retry-After`, and has `attemptTimeout`. `retryable(fn, opts)` wraps a function once instead of calling `pRetry` at every call site.
+
+### From `p-limit`
+
+```ts
+// Before
+import pLimit from 'p-limit'
+const limit = pLimit(4)
+await Promise.all(urls.map((url) => limit(() => fetch(url))))
+
+// After
+import { createLimiter } from 'promisepilot'
+const limiter = createLimiter({ concurrency: 4 })
+await Promise.all(urls.map((url) => limiter.run((signal) => fetch(url, { signal }))))
+```
+
+- `limit(fn, ...args)` → `limiter.run(() => fn(...args))`, or wrap once: `const limited = limiter.wrap(fn)`.
+- `limit.activeCount` → `limiter.pending`; `limit.pendingCount` → `limiter.size`.
+- `limit.clearQueue()` → `limiter.clear()`; the cleared tasks reject with `QueueClearedError` instead of staying pending forever.
+- `limit.concurrency = n` → `limiter.setConcurrency(n)`.
+- `limit.map(items, fn)` → `mapLimit(items, 4, fn)`, which also takes async iterables and a `signal`.
+- `limitFunction(fn, { concurrency })` → `createLimiter({ concurrency }).wrap(fn)`.
+
+### From `p-queue`
+
+```ts
+// Before
+import PQueue from 'p-queue'
+const queue = new PQueue({ concurrency: 2, intervalCap: 10, interval: 1000 })
+await queue.add(() => fetch(url), { priority: 1 })
+
+// After
+import { createLimiter } from 'promisepilot'
+const limiter = createLimiter({ concurrency: 2, rate: { limit: 10, interval: 1000 } })
+await limiter.run((signal) => fetch(url, { signal }), { priority: 1 })
+```
+
+- `add(fn, { priority, signal })` → `run(fn, { priority, signal })`; `fn` gets the signal in both.
+- `addAll(fns)` → `Promise.all(fns.map((fn) => limiter.run(fn)))`.
+- `pause()` / `start()` → `pause()` / `resume()`; `autoStart` is the same option.
+- `clear()` → `clear(reason?)`, which rejects the queued tasks with `QueueClearedError` (p-queue leaves their promises pending).
+- `onEmpty()`, `onIdle()`, `size` and `pending` keep their names and meaning.
+- `queue.concurrency = n` → `limiter.setConcurrency(n)`.
+- `timeout` → wrap the task: `limiter.run((signal) => withTimeout((s) => task(s), 5000, { signal }))`.
+- Rate limit: p-queue's default fixed windows can start up to `2 × intervalCap` tasks around a window boundary; promisepilot always uses a sliding window, like `new PQueue({ …, strict: true })`, so it may start some tasks a little later. `carryoverIntervalCount` has no equivalent: the window counts starts, not running tasks.
+- Events (`active`, `completed`, `error`, …) and `onSizeLessThan` have no equivalent yet.
+
+### From `p-debounce` and `p-throttle`
+
+```ts
+// Before
+import pDebounce from 'p-debounce'
+const search = pDebounce((query: string) => api.search(query), 300)
+
+// After
+import { debounceAsync } from 'promisepilot'
+const search = debounceAsync(
+  (query: string, signal: AbortSignal) => api.search(query, { signal }),
+  300,
+)
+```
+
+- `pDebounce(fn, wait, { before: true })` → `debounceAsync(fn, wait, { leading: true })`.
+- Unlike `p-debounce`, a newer invocation aborts the one still running, so a slow stale response can't resolve your callers. Take the `signal` as the last parameter and pass it on to really cancel the request; a function that doesn't need it can leave it out.
+- `pDebounce.promise(fn)` (share the running call) → `dedupe(fn, { key: () => '' })`.
+- `p-throttle` queues every call and limits how many start per interval; that is a rate limit, so use `createLimiter({ rate: { limit, interval } }).wrap(fn)`. `throttleAsync` is different: calls inside the interval are merged into one trailing invocation and share its result. `throttled.abort()` → `limiter.clear()`.
+
+## Benchmarks
+
+On 100 000 micro-tasks the limiter is as fast as `p-limit` and about 2.5× faster than `p-queue`; a successful `retry` call adds about 0.7 µs. Numbers and method: [docs/benchmarks.md](./docs/benchmarks.md). Run them with `pnpm bench`.
 
 ## License
 

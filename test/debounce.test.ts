@@ -383,4 +383,23 @@ describe('debounceAsync: validation and types', () => {
     // @ts-expect-error -- the signal is supplied by debounceAsync
     void d('q', 1, new AbortController().signal)
   })
+
+  it('accepts functions that take no signal', async () => {
+    const noSignal = debounceAsync(async (q: string, n: number) => q.repeat(n), 1)
+    expectTypeOf(noSignal).toEqualTypeOf<DebouncedFn<[q: string, n: number], string>>()
+    const noArgs = debounceAsync(async () => 1, 1)
+    expectTypeOf(noArgs).toEqualTypeOf<DebouncedFn<[], number>>()
+    const nullable = debounceAsync(async (q: string | undefined) => q, 1)
+    expectTypeOf(nullable).parameters.toEqualTypeOf<[q: string | undefined]>()
+    // @ts-expect-error -- no arguments
+    void noArgs(1)
+    // Optional and rest parameters would receive the signal at run time, so they are rejected.
+    // @ts-expect-error -- optional parameter without a signal parameter
+    debounceAsync(async (q?: string) => q, 1)
+    // @ts-expect-error -- rest parameter without a signal parameter
+    debounceAsync(async (...qs: string[]) => qs, 1)
+    // @ts-expect-error -- not async
+    debounceAsync((q: string) => q, 1)
+    expect(await Promise.all([noSignal('a', 2), noArgs()])).toEqual(['aa', 1])
+  })
 })

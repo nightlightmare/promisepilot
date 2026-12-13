@@ -1,6 +1,6 @@
 import { defaultClock, type Clock } from '../core/clock'
 import { delay } from '../core/range'
-import { timed, type DebouncedFn } from './engine'
+import { timed, type DebouncedFn, type FixedArgs, type NoArgs } from './engine'
 
 export type { DebouncedFn }
 
@@ -24,7 +24,23 @@ export interface DebounceOptions {
  * Debounces an async function: calls within `wait` ms of each other form a burst that leads to a
  * single invocation (by default at its end, with the last call's arguments). `fn` gets an
  * `AbortSignal` as its last argument; it aborts when a newer invocation starts or on `cancel()`.
+ * `fn` may omit the signal parameter if it has no optional or rest parameters.
  */
+export function debounceAsync<F extends () => Promise<unknown>>(
+  fn: F & NoArgs<F>,
+  wait: number,
+  opts?: DebounceOptions,
+): DebouncedFn<[], Awaited<ReturnType<F>>>
+export function debounceAsync<A extends unknown[], T>(
+  fn: (...args: [...A, AbortSignal]) => Promise<T>,
+  wait: number,
+  opts?: DebounceOptions,
+): DebouncedFn<A, T>
+export function debounceAsync<A extends unknown[], T>(
+  fn: ((...args: A) => Promise<T>) & FixedArgs<A>,
+  wait: number,
+  opts?: DebounceOptions,
+): DebouncedFn<A, T>
 export function debounceAsync<A extends unknown[], T>(
   fn: (...args: [...A, AbortSignal]) => Promise<T>,
   wait: number,

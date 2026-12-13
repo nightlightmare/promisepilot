@@ -125,6 +125,12 @@ describe('throttleAsync', () => {
   it('has the DebouncedFn type', () => {
     const t = throttleAsync(async (id: string, _signal: AbortSignal) => id.length, 1)
     expectTypeOf(t).toEqualTypeOf<DebouncedFn<[id: string], number>>()
+    const noSignal = throttleAsync(async (id: string) => id.length, 1)
+    expectTypeOf(noSignal).toEqualTypeOf<DebouncedFn<[id: string], number>>()
+    const noArgs = throttleAsync(async () => 'x', 1)
+    expectTypeOf(noArgs).toEqualTypeOf<DebouncedFn<[], string>>()
+    // @ts-expect-error -- optional parameter without a signal parameter
+    throttleAsync(async (id?: string) => id, 1)
   })
 
   it('property: starts are at least `interval` apart and every caller settles', async () => {

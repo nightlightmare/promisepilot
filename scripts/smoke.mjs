@@ -91,6 +91,23 @@ const checkTiming = async (m) => {
   const once = m.dedupe(async () => ++n)
   assert.deepEqual(await Promise.all([once(), once()]), [1, 1])
 }
+const checkTesting = async (m) => {
+  const clock = m.createManualClock({ now: 10 })
+  const log = []
+  clock.setTimeout(() => {
+    log.push(clock.now())
+    clock.setTimeout(() => log.push(clock.now()), 5)
+  }, 10)
+  clock.clearTimeout(clock.setTimeout(() => log.push('cleared'), 1))
+  assert.equal(clock.timers, 1)
+  await clock.advance(15)
+  assert.deepEqual(log, [20, 25])
+  assert.equal(clock.now(), 25)
+  clock.setTimeout(() => log.push(clock.now()), 100)
+  await clock.runAll()
+  assert.deepEqual(log, [20, 25, 125])
+  await assert.rejects(clock.advance(-1), RangeError)
+}
 const checks = {
   '.': async (m) => {
     await checkRetry(m)
@@ -105,6 +122,7 @@ const checks = {
   './retry': checkRetry,
   './limiter': checkLimiter,
   './timing': checkTiming,
+  './testing': checkTesting,
 }
 
 for (const [subpath, target] of Object.entries(pkg.exports)) {

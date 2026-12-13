@@ -1,6 +1,6 @@
 import { defaultClock, type Clock } from '../core/clock'
 import { delay } from '../core/range'
-import { timed, type Control, type DebouncedFn } from './engine'
+import { timed, type Control, type DebouncedFn, type FixedArgs, type NoArgs } from './engine'
 
 export interface ThrottleOptions {
   /** Invoke at once when no invocation started in the last `interval` ms. Default `true`. */
@@ -15,8 +15,23 @@ export interface ThrottleOptions {
  * Throttles an async function: invocations start at least `interval` ms apart. Calls made in
  * between wait for the next invocation (with the last call's arguments) and share its result.
  * `fn` gets an `AbortSignal` as its last argument; it aborts when a newer invocation starts or
- * on `cancel()`.
+ * on `cancel()`. `fn` may omit the signal parameter if it has no optional or rest parameters.
  */
+export function throttleAsync<F extends () => Promise<unknown>>(
+  fn: F & NoArgs<F>,
+  interval: number,
+  opts?: ThrottleOptions,
+): DebouncedFn<[], Awaited<ReturnType<F>>>
+export function throttleAsync<A extends unknown[], T>(
+  fn: (...args: [...A, AbortSignal]) => Promise<T>,
+  interval: number,
+  opts?: ThrottleOptions,
+): DebouncedFn<A, T>
+export function throttleAsync<A extends unknown[], T>(
+  fn: ((...args: A) => Promise<T>) & FixedArgs<A>,
+  interval: number,
+  opts?: ThrottleOptions,
+): DebouncedFn<A, T>
 export function throttleAsync<A extends unknown[], T>(
   fn: (...args: [...A, AbortSignal]) => Promise<T>,
   interval: number,

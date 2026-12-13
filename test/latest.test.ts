@@ -75,6 +75,13 @@ describe('latest', () => {
     expectTypeOf(load).parameters.toEqualTypeOf<[id: number]>()
     expectTypeOf(load).returns.toEqualTypeOf<Promise<string>>()
     expectTypeOf(load.cancel).toEqualTypeOf<() => void>()
+    const noSignal = latest(async (id: number, full: boolean) => (full ? id : -id))
+    expectTypeOf(noSignal).parameters.toEqualTypeOf<[id: number, full: boolean]>()
+    expectTypeOf(noSignal).returns.toEqualTypeOf<Promise<number>>()
+    const noArgs = latest(async () => 1)
+    expectTypeOf(noArgs).parameters.toEqualTypeOf<[]>()
+    // @ts-expect-error -- rest parameter without a signal parameter
+    latest(async (...ids: number[]) => ids)
   })
 
   it('property: the final value always belongs to the last call; stale results never resolve', async () => {

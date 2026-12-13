@@ -2,13 +2,13 @@
 
 > Retry, rate limiting, concurrency, async debounce and timeouts with one coherent, AbortSignal-first API. Zero dependencies.
 
-## 1. Название и уникальность
+## 1. Name and uniqueness
 
-- **npm:** `promisepilot` свободно (проверено 23.10.2026); `promise-pilot` и `promise_pilot` тоже свободны, поэтому конфликта по правилу похожих имён нет.
-- **PyPI:** `promisepilot` свободно (см. раздел 9 о целесообразности порта).
-- Смысл названия: «пилот для промисов», который управляет тем, когда, сколько раз и сколько параллельно выполнять асинхронные операции.
+- **npm:** `promisepilot` is available (checked 23.10.2026); `promise-pilot` and `promise_pilot` are available too, so there is no conflict under the similar-names rule.
+- **PyPI:** `promisepilot` is available (see section 9 on whether a port is worth it).
+- Meaning of the name: a "pilot for promises" that controls when, how many times and how many in parallel asynchronous operations run.
 
-## 2. Описания для публикации
+## 2. Publication descriptions
 
 **npm `description`:**
 `Retry with backoff, rate limiter, concurrency queue, async debounce/throttle, timeouts. AbortSignal-first, zero deps, TS.`
@@ -18,20 +18,20 @@
 
 **Keywords:** `retry`, `backoff`, `exponential-backoff`, `rate-limit`, `throttle`, `debounce`, `concurrency`, `queue`, `p-limit`, `timeout`, `abort`, `abortsignal`, `promise`, `async`.
 
-## 3. Полное описание пакета
+## 3. Full package description
 
-### Проблема
+### Problem
 
-В типичном проекте одновременно живут `p-retry`, `p-limit`, `p-queue`, `p-throttle`, `lodash.debounce` и самописные `sleep`/`withTimeout`. У них разные соглашения об отмене. Часть не поддерживает `AbortSignal`, часть оставляет обработчики `abort` на сигнале (утечка памяти в долгоживущих приложениях). Плюс классическая гонка: `lodash.debounce` не знает о промисах, поэтому ответ на старый поисковый запрос перезаписывает новый. Комбинировать их неудобно: ретраи внутри лимитера занимают слот на время ожидания backoff.
+A typical project has `p-retry`, `p-limit`, `p-queue`, `p-throttle`, `lodash.debounce` and hand-written `sleep`/`withTimeout` living side by side. They follow different cancellation conventions. Some do not support `AbortSignal`, some leave `abort` listeners on the signal (a memory leak in long-lived applications). On top of that there is the classic race: `lodash.debounce` knows nothing about promises, so the response to an old search query overwrites the new one. Combining them is awkward: retries inside a limiter hold a slot while waiting for backoff.
 
-### Решение
+### Solution
 
-Набор примитивов, построенных на одних принципах:
+A set of primitives built on the same principles:
 
-1. **Отмена через `AbortSignal` везде.** Каждая функция принимает `signal`, любое ожидание (backoff, очередь, таймаут) прерывается мгновенно, обработчики снимаются.
-2. **Композиция.** Примитивы оборачивают функции и возвращают функции с той же сигнатурой, поэтому вкладываются друг в друга в любом порядке.
-3. **Предсказуемые ошибки.** Типизированные классы `AbortError`, `TimeoutError`, `RetryError` (содержит все попытки), `QueueClearedError`.
-4. **Детерминированное тестирование.** Время и случайность инъецируются (`clock`, `random`), поэтому пользователи могут тестировать свой код без моков глобалей.
+1. **Cancellation through `AbortSignal` everywhere.** Every function accepts a `signal`; any wait (backoff, queue, timeout) is interrupted immediately and listeners are removed.
+2. **Composition.** Primitives wrap functions and return functions with the same signature, so they nest inside each other in any order.
+3. **Predictable errors.** Typed classes `AbortError`, `TimeoutError`, `RetryError` (holds all attempts), `QueueClearedError`.
+4. **Deterministic testing.** Time and randomness are injected (`clock`, `random`), so users can test their own code without mocking globals.
 
 ## 4. API
 

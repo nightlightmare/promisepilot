@@ -783,7 +783,8 @@ feature:
   packages peer-depend on `promisepilot >=0.N.0 <1` and never bundle it (ADR 29).
 - **Releases.** `release.yml` runs `scripts/release.mjs`: for every public package in dependency
   order, `pnpm pack` + `npm publish <tgz>` (OIDC, provenance) when its version is not on npm, and a
-  `<name>@<version>` tag and GitHub release when missing (ADR 29). `Needs: maintainer`: the npm
+  `<name>@<version>` tag and GitHub release when missing (ADR 29; a core version released as
+  `v<version>` before the workspace counts as released). `--dry-run` prints the plan; CI runs it. `Needs: maintainer`: the npm
   organization `promisepilot`, and for each scoped package the first publish by hand and its
   trusted publisher.
 - **Core budget.** Existing primitives get no new options; every stage-2 budget stays. The new core

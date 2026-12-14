@@ -1,13 +1,16 @@
 name: Release
 
-# A release is an ordinary PR that runs `pnpm changeset version` (bumping package.json and writing
-# CHANGELOG.md), so it gets the usual required checks. Once it lands on main, this workflow publishes
-# the new version to npm through Trusted Publishing (OIDC, provenance) and creates its tag and
-# GitHub release. No manual approval: merging the version PR is the release decision.
+# A release is an ordinary PR that runs `pnpm changeset version` (bumping package.json files and
+# writing CHANGELOG.md), so it gets the usual required checks. Once it lands on main, this workflow
+# runs scripts/release.mjs (ADR 29): every public workspace package whose version is not on npm is
+# packed with pnpm and published with npm through Trusted Publishing (OIDC, provenance), and every
+# version without a GitHub release gets the tag `<name>@<version>` and its release. No manual
+# approval: merging the version PR is the release decision. No npm token: the file name is part of
+# each package's trusted publisher, so keep it.
 on:
   push:
     branches: [main]
-  workflow_dispatch: # re-run a release that failed before staging
+  workflow_dispatch: # finish a release an earlier run left half done
 
 concurrency: ${{ github.workflow }}-${{ github.ref }}
 
@@ -28,38 +31,23 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      - name: Check whether this version was already released
-        id: version
+      # Read-only: npm view and gh release view for every package; writes `work` to the output.
+      - name: Check which packages need publishing or a release
+        id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          version=$(node -p "require('./packages/promisepilot/package.json').version")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          # A version staged by the earlier flow is not on npm until approved, but its GitHub release exists.
-          if npm view "promisepilot@$version" version >/dev/null 2>&1 || gh release view "v$version" >/dev/null 2>&1; then
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          fi
+        run: node scripts/release.mjs --dry-run
       # Trusted Publishing needs npm >= 11.5.1.
-      - if: steps.version.outputs.publish == 'true'
+      - if: steps.plan.outputs.work == 'true'
         run: npm install -g npm@latest
-      - if: steps.version.outputs.publish == 'true'
+      - if: steps.plan.outputs.work == 'true'
         run: pnpm install --frozen-lockfile
-      - if: steps.version.outputs.publish == 'true'
-        run: pnpm --filter promisepilot build
-      # npm, not pnpm: npm handles the OIDC token exchange. Its prepack copies README.md and LICENSE.
-      # Until scripts/release.mjs lands (ADR 29), this publishes the core alone.
-      - if: steps.version.outputs.publish == 'true'
-        working-directory: packages/promisepilot
-        run: npm publish
-      - name: Tag and create the GitHub release
-        if: steps.version.outputs.publish == 'true'
+      - if: steps.plan.outputs.work == 'true'
+        run: pnpm -r build
+      # pnpm pack (rewrites workspace: ranges, runs prepack), npm publish <tarball> (OIDC), then
+      # gh release create <name>@<version> with the CHANGELOG.md section of that version.
+      - name: Publish and release
+        if: steps.plan.outputs.work == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          # The CHANGELOG.md section of this version, without its heading.
-          awk -v v="$VERSION" '$0 == "## " v { found = 1; next } /^## / && found { exit } found' \
-            packages/promisepilot/CHANGELOG.md > notes.md
-          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md
+        run: node scripts/release.mjs

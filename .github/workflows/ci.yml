@@ -31,6 +31,11 @@ jobs:
         run: echo "json=$(node scripts/coverage-badge.mjs)" >> "$GITHUB_OUTPUT"
       - run: pnpm -r build
       - run: pnpm --filter promisepilot smoke
+      # The release script: unit tests, and its plan for this tree (read-only, no npm or gh writes).
+      - run: pnpm test:scripts
+      - run: node scripts/release.mjs --dry-run
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: pnpm -r check:publish
       - run: pnpm -r size
 

@@ -1,6 +1,6 @@
 {
   "name": "@promisepilot/redis",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Redis, Valkey and Upstash rate store for promisepilot's distributed rate limiter: a sliding-window log in one Lua script. Zero deps.",
   "keywords": [
     "distributed",

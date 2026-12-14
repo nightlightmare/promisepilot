@@ -1,6 +1,6 @@
 {
   "name": "@promisepilot/react",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "React hooks for promisepilot: useDebouncedAsync and useLatestAsync. Stale results never reach state; unmount aborts.",
   "keywords": [
     "abort",

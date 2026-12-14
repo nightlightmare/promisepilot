@@ -256,6 +256,9 @@ const checkTesting = async (m) => {
   assert.deepEqual(log, [20, 25, 125])
   await assert.rejects(clock.advance(-1), RangeError)
 }
+const brokenObserver = () => {
+  throw new Error('observer')
+}
 const checkObserve = async (m) => {
   // The primitives come from the root entry: `./observe` exports only the observers.
   const core = await import(new URL('../dist/index.js', import.meta.url).href)
@@ -302,10 +305,7 @@ const checkObserve = async (m) => {
   assert.equal(breaker.state, 'open')
   assert.deepEqual(kinds().slice(-2), ['start:', 'finish:rejected'])
   // A throwing onEvent changes nothing.
-  const boom = () => {
-    throw new Error('observer')
-  }
-  assert.equal(await m.observeLimiter(core.createLimiter(), boom).run(async () => 3), 3)
+  assert.equal(await m.observeLimiter(core.createLimiter(), brokenObserver).run(async () => 3), 3)
 }
 const checks = {
   '.': async (m) => {

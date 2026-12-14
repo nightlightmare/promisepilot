@@ -769,8 +769,9 @@ describe('observeKeyedLimiter', () => {
 
   it('get(key) returns an observed limiter; other members delegate', async () => {
     const { events, onEvent } = recorder()
-    const inner = createKeyedLimiter<string>()
-    const keyed = observeKeyedLimiter(inner, onEvent, { keyAttribute: (k) => k })
+    const clock = createTestClock()
+    const inner = createKeyedLimiter<string>({ clock })
+    const keyed = observeKeyedLimiter(inner, onEvent, { clock, keyAttribute: (k) => k })
     const limiter = keyed.get('a')
     expect(await limiter.wrap(async (x: number) => x * 2)(21)).toBe(42)
     expect(events.map((e) => e.type)).toEqual(['start', 'attempt', 'finish'])

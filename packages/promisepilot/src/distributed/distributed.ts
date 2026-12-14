@@ -56,7 +56,7 @@ export interface DistributedLimiter {
 type Waiter = (go: boolean, error?: unknown) => void
 
 /** A key's waiters in FIFO order; `t` holds the wait timer while one is set. */
-type Queue = Set<Waiter> & { t?: [unknown] }
+type Queue = Set<Waiter> & { t?: [unknown] | undefined }
 
 /**
  * Limits the rate of tasks per key across every process that shares `store` (ADR 33). Per key,

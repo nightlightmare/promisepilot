@@ -6,7 +6,13 @@ export interface RateStoreSetup {
   store: RateStore
   /** Lets `ms` pass on the store's clock (a manual clock's `advance`, or a real sleep). */
   sleep(ms: number): Promise<void>
-  /** The store's clock is exact (a manual clock): a `take` 1 ms before the returned wait refuses. */
+}
+
+export interface RateStoreContractOptions {
+  /**
+   * The store's clock is exact (a manual clock): also checks that waits are exact to the ms and
+   * that a `take` 1 ms before the returned wait is refused. Off for stores on a real clock.
+   */
   exact?: boolean
 }
 
@@ -23,20 +29,22 @@ const fresh = () => `contract:${Date.now().toString(36)}:${++seq}:${Math.random(
 export function rateStoreContract(
   name: string,
   setup: () => RateStoreSetup | Promise<RateStoreSetup>,
+  { exact = false }: RateStoreContractOptions = {},
 ): void {
   describe(`RateStore contract: ${name}`, () => {
     it('allows `limit` starts, then resolves a wait in (0, interval]', async () => {
       const { store } = await setup()
       const key = fresh()
       const rule = { limit: 3, interval: 1000 }
-      for (let i = 0; i < 3; i++) expect(await store.take(key, rule)).toBe(0)
+      const first = await Promise.all([1, 2, 3].map(() => store.take(key, rule)))
+      expect(first).toEqual([0, 0, 0])
       const wait = await store.take(key, rule)
       expect(wait).toBeGreaterThan(0)
       expect(wait).toBeLessThanOrEqual(1000)
     })
 
-    it('resolves an exact wait: a take after it succeeds', async () => {
-      const { store, sleep, exact } = await setup()
+    it('resolves a wait after which a take succeeds', async () => {
+      const { store, sleep } = await setup()
       const key = fresh()
       const rule = { limit: 1, interval: 200 }
       expect(await store.take(key, rule)).toBe(0)
@@ -44,12 +52,20 @@ export function rateStoreContract(
       const wait = await store.take(key, rule)
       expect(wait).toBeGreaterThan(0)
       expect(wait).toBeLessThanOrEqual(200)
-      if (exact) {
-        expect(wait).toBe(150)
-        await sleep(wait - 1)
-        expect(await store.take(key, rule)).toBe(1)
-        await sleep(1)
-      } else await sleep(wait)
+      await sleep(wait)
+      expect(await store.take(key, rule)).toBe(0)
+    })
+
+    it.runIf(exact)('resolves the exact wait: a take 1 ms earlier is refused', async () => {
+      const { store, sleep } = await setup()
+      const key = fresh()
+      const rule = { limit: 1, interval: 200 }
+      expect(await store.take(key, rule)).toBe(0)
+      await sleep(50)
+      expect(await store.take(key, rule)).toBe(150)
+      await sleep(149)
+      expect(await store.take(key, rule)).toBe(1)
+      await sleep(1)
       expect(await store.take(key, rule)).toBe(0)
     })
 
@@ -59,7 +75,8 @@ export function rateStoreContract(
       const rule = { limit: 2, interval: 100 }
       expect(await store.take(key, rule)).toBe(0)
       expect(await store.take(key, rule)).toBe(0)
-      for (let i = 0; i < 5; i++) expect(await store.take(key, rule)).toBeGreaterThan(0)
+      const refused = await Promise.all([1, 2, 3, 4, 5].map(() => store.take(key, rule)))
+      expect(refused.every((w) => w > 0)).toBe(true)
       await sleep(100)
       expect(await store.take(key, rule)).toBe(0)
       expect(await store.take(key, rule)).toBe(0)
@@ -67,7 +84,7 @@ export function rateStoreContract(
     })
 
     it('slides the window: a start expires `interval` ms after it was recorded', async () => {
-      const { store, sleep, exact } = await setup()
+      const { store, sleep } = await setup()
       const key = fresh()
       const rule = { limit: 2, interval: 100 }
       expect(await store.take(key, rule)).toBe(0) // t = 0
@@ -79,7 +96,18 @@ export function rateStoreContract(
       const wait = await store.take(key, rule)
       expect(wait).toBeGreaterThan(0)
       expect(wait).toBeLessThanOrEqual(60)
-      if (exact) expect(wait).toBe(60)
+    })
+
+    it.runIf(exact)('slides the window exactly', async () => {
+      const { store, sleep } = await setup()
+      const key = fresh()
+      const rule = { limit: 2, interval: 100 }
+      expect(await store.take(key, rule)).toBe(0)
+      await sleep(60)
+      expect(await store.take(key, rule)).toBe(0)
+      await sleep(40)
+      expect(await store.take(key, rule)).toBe(0)
+      expect(await store.take(key, rule)).toBe(60)
     })
 
     it('records at most `limit` starts out of concurrent takes', async () => {

@@ -41,10 +41,14 @@ const at =
     return value
   }
 
-rateStoreContract('memoryRateStore', () => {
-  const clock = createTestClock(1000)
-  return { store: memoryRateStore({ clock }), sleep: (ms) => clock.advance(ms), exact: true }
-})
+rateStoreContract(
+  'memoryRateStore',
+  () => {
+    const clock = createTestClock(1000)
+    return { store: memoryRateStore({ clock }), sleep: (ms) => clock.advance(ms) }
+  },
+  { exact: true },
+)
 
 describe('createDistributedLimiter: options', () => {
   const store = memoryRateStore()
@@ -67,7 +71,7 @@ describe('createDistributedLimiter: taking starts', () => {
   it('asks the store with prefix + key and the rule, then runs the task', async () => {
     const store = manualStore()
     const limiter = createDistributedLimiter({ store, limit: 3, interval: 1000 })
-    const fn = vi.fn(async (signal: AbortSignal) => {
+    const fn = vi.fn<(signal: AbortSignal) => Promise<string>>(async (signal: AbortSignal) => {
       expect(signal).toBeInstanceOf(AbortSignal)
       return 'ok'
     })
@@ -221,7 +225,7 @@ describe('createDistributedLimiter: abort', () => {
     const store = manualStore()
     const limiter = createDistributedLimiter({ store, limit: 1, interval: 1 })
     const reason = new Error('why')
-    const fn = vi.fn(async () => 1)
+    const fn = vi.fn<() => Promise<number>>(async () => 1)
     const error = await limiter
       .run('k', fn, { signal: AbortSignal.abort(reason) })
       .catch((e: unknown) => e)
@@ -256,7 +260,7 @@ describe('createDistributedLimiter: abort', () => {
     const store = manualStore()
     const limiter = createDistributedLimiter({ store, limit: 1, interval: 100 })
     const c = new AbortController()
-    const fn = vi.fn(async () => 1)
+    const fn = vi.fn<() => Promise<number>>(async () => 1)
     const head = settle(limiter.run('k', fn, { signal: c.signal }))
     const next = settle(limiter.run('k', async () => 2))
     c.abort()
@@ -399,7 +403,7 @@ describe('createDistributedLimiter: store failures', () => {
   it('rejects the head with the store error; the next waiter asks again', async () => {
     const store = manualStore()
     const limiter = createDistributedLimiter({ store, limit: 1, interval: 1 })
-    const fn = vi.fn(async () => 1)
+    const fn = vi.fn<() => Promise<number>>(async () => 1)
     const head = settle(limiter.run('k', fn))
     const next = settle(limiter.run('k', async () => 2))
     const down = new Error('down')
@@ -480,7 +484,9 @@ describe('memoryRateStore', () => {
     const clock = createTestClock()
     const store = memoryRateStore({ clock })
     for (let i = 0; i < 3; i++) {
+      // oxlint-disable-next-line no-await-in-loop -- starts are spaced in time
       expect(await store.take('k', { limit: 3, interval: 100 })).toBe(0)
+      // oxlint-disable-next-line no-await-in-loop -- starts are spaced in time
       await clock.advance(10)
     }
     // Starts at 0, 10, 20; now 30. With limit 1 the newest must expire: at 120.

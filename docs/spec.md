@@ -202,6 +202,65 @@ function hedge<T>(fn: (signal: AbortSignal) => Promise<T>, opts: HedgeOptions): 
 function hedged<A extends unknown[], T>(fn: (...args: [...A, AbortSignal]) => Promise<T>,
   opts: Omit<HedgeOptions, 'signal'>): (...args: A) => Promise<T>; // keeps the latency window across calls
 
+// ---------- Wrapped fetch (stage 3, promisepilot/fetch; not re-exported from the root) ----------
+type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+interface RequestMeta { method: string; url: URL; headers: Headers }
+interface Runner { run<T>(fn: (signal: AbortSignal) => Promise<T>, opts?: { signal?: AbortSignal }): Promise<T> }
+interface FetchOptions {
+  fetch?: Fetch;                       // default globalThis.fetch, read at every call
+  retry?: false | (Omit<RetryOptions, 'signal'> & {
+    methods?: string[];                // default GET, HEAD, OPTIONS, TRACE, PUT, DELETE
+    statuses?: number[];               // default 408, 425, 429, 500, 502, 503, 504
+  });                                  // default { retries: 2 }
+  timeout?: number;                    // ms per attempt, until the response headers
+  limiter?: Runner | ((request: RequestMeta) => Runner | undefined); // taken by every attempt
+  dedupe?: boolean | { key?: (request: RequestMeta) => string };    // default false; GET/HEAD only
+  onEvent?: Observer;                  // source 'fetch'
+  name?: string;                       // promisepilot.name of its events
+  clock?: Clock;
+}
+function createFetch(opts?: FetchOptions): Fetch;
+
+// ---------- Observers (stage 3, promisepilot/observe; not re-exported from the root) ----------
+type PilotAttributes = Record<string, string | number | boolean>;
+interface PilotEvent {
+  type: 'start' | 'wait' | 'attempt' | 'finish';
+  id: number;                          // operation id, unique per process
+  time: number;                        // clock.now() when it happened (ended)
+  error?: unknown;                     // failed attempt or finish
+  attributes: PilotAttributes;         // promisepilot.* and semantic-convention names
+}
+type OnEvent = (event: PilotEvent) => void;
+type Observer = OnEvent | {
+  onEvent: OnEvent;
+  around?: <T>(info: { id: number; attempt: number; attributes: PilotAttributes }, fn: () => T) => T;
+};
+interface ObserveOptions { name?: string; clock?: Clock }
+function observeRetry(observer: Observer, opts?: ObserveOptions): typeof retry;
+function observeHedge(observer: Observer, opts?: ObserveOptions): typeof hedge;
+function observeLimiter(limiter: Limiter, observer: Observer, opts?: ObserveOptions): Limiter;
+function observeKeyedLimiter<Key>(limiter: KeyedLimiter<Key>, observer: Observer,
+  opts?: ObserveOptions & { keyAttribute?: (key: Key) => string | undefined }): KeyedLimiter<Key>;
+function observeBreaker(breaker: Breaker, observer: Observer, opts?: ObserveOptions): Breaker;
+
+// ---------- Distributed rate limit (stage 3, promisepilot/distributed; not re-exported from the root) ----------
+interface RateRule { limit: number; interval: number }  // sliding window, as rate: { limit, interval }
+interface RateStore {
+  // Atomically: record a start and resolve 0, or record nothing and resolve the ms to wait.
+  take(key: string, rule: RateRule): Promise<number>;
+}
+function createDistributedLimiter(opts: RateRule & {
+  store: RateStore;
+  prefix?: string;                     // default 'promisepilot:'
+  failOpen?: boolean;                  // run tasks when the store fails; default false
+  clock?: Clock;
+}): DistributedLimiter;
+interface DistributedLimiter {
+  run<T>(key: string, fn: (signal: AbortSignal) => Promise<T>, opts?: { signal?: AbortSignal }): Promise<T>;
+  get(key: string): Runner;
+}
+function memoryRateStore(opts?: { clock?: Clock }): RateStore;
+
 // ---------- Signal utilities ----------
 function anySignal(...signals: (AbortSignal | undefined)[]): { signal: AbortSignal; dispose(): void };
 ```
@@ -222,8 +281,26 @@ With a circuit breaker, `retry` goes outside: `retryable(breaker.wrap(fn))` coun
 
 ## 5. Architecture
 
+Since stage 3 the repository is a pnpm workspace (ADR 28). The core is `packages/promisepilot`;
+repository-wide docs and tooling stay at the root:
+
 ```
-promisepilot/
+/                          # private workspace root: dev tooling, docs, CI, changesets
+├─ docs/                   # spec.md, adr/, design/
+├─ GLOSSARY.md, README.md  # README.md is the core's README, copied into the package at pack time
+├─ scripts/release.mjs     # publishes every unpublished package (ADR 29)
+└─ packages/
+   ├─ promisepilot/        # the core (below)
+   ├─ redis/               # @promisepilot/redis: redisStore (stage 3)
+   ├─ otel/                # @promisepilot/otel: otelObserver (stage 3)
+   ├─ react/               # @promisepilot/react: useDebouncedAsync, useLatestAsync (stage 3)
+   └─ migrate/             # @promisepilot/migrate: codemod (stage 4)
+```
+
+The core package:
+
+```
+packages/promisepilot/
 ├─ src/
 │  ├─ core/
 │  │  ├─ clock.ts          # Clock { now(), setTimeout(), clearTimeout() }, defaultClock
@@ -255,10 +332,20 @@ promisepilot/
 │  │  └─ batch.ts          # batch (stage 2)
 │  ├─ hedge/
 │  │  └─ hedge.ts          # hedge, hedged (stage 2)
+│  ├─ observe/
+│  │  ├─ emit.ts           # operation ids, event construction, outcome classification (stage 3)
+│  │  └─ observers.ts      # observeRetry, observeHedge, observeLimiter, observeKeyedLimiter, observeBreaker
+│  ├─ fetch/
+│  │  └─ fetch.ts          # createFetch (stage 3)
+│  ├─ distributed/
+│  │  ├─ distributed.ts    # createDistributedLimiter (stage 3)
+│  │  └─ memory-store.ts   # memoryRateStore
 │  ├─ testing/
 │  │  └─ manual-clock.ts
 │  └─ index.ts
-└─ package.json            # exports: ".", "./retry", "./limiter", "./timing", "./breaker", "./batch", "./hedge", "./testing"
+├─ test/, bench/, scripts/smoke.mjs
+└─ package.json            # exports: ".", "./retry", "./limiter", "./timing", "./breaker", "./batch", "./hedge",
+                           #          "./observe", "./fetch", "./distributed", "./testing"
 ```
 
 **Key decisions:**
@@ -269,7 +356,7 @@ promisepilot/
 - **Priorities** are implemented with a binary heap; FIFO order is kept for equal priority (an insertion counter as the secondary key).
 - **Clock injection** allows testing without global fake timers and gives users the same tool.
 - **No Node APIs:** works in the browser, Deno, Bun, Workers.
-- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.25 kB (1.2 kB until ADR 25; ≤ 1.5 kB with `tokenBucket`, ≤ 1.6 kB with `aimd`), `createKeyedLimiter` ≤ 1.6 kB (with `createLimiter`), `createBreaker` ≤ 0.8 kB, `batch` ≤ 0.85 kB, `hedge` ≤ 0.7 kB, `hedged` ≤ 0.8 kB (stage-2 budgets: §10). A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
+- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.25 kB (1.2 kB until ADR 25; ≤ 1.5 kB with `tokenBucket`, ≤ 1.6 kB with `aimd`), `createKeyedLimiter` ≤ 1.6 kB (with `createLimiter`), `createBreaker` ≤ 0.8 kB, `batch` ≤ 0.85 kB, `hedge` ≤ 0.7 kB, `hedged` ≤ 0.8 kB (stage-2 budgets: §10). The stage-3 subpaths `./observe`, `./fetch` and `./distributed` are not re-exported from the root and have their own budgets (§10, ADR 30); scoped packages have theirs, measured with their peers external except the core code they import. A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
 
 ## 6. Test plan
 
@@ -298,6 +385,9 @@ promisepilot/
   - token bucket: a full bucket bursts `capacity` starts, then one start per `1000 / refillPerSec` ms at the exact moment a token is available; refill starts at limiter creation with `initial` tokens; every limiter gets its own bucket from one spec; only real starts take tokens.
 - **keyed limiter:** every key gets its own limiter and rate state; idle keys are dropped after `idleTimeout` (counted from when the last task settled) and LRU first over `maxKeys`; busy keys never are (`size` may exceed `maxKeys` until they are idle); `delete` clears and forgets a key; no timer is pending, whatever the keys do.
 - **hedge:** a primary that settles before `delay` starts no hedge; hedges start every `delay` ms up to `maxHedges`; the first success wins and only the attempts still running are aborted (the winner's signal never is); a failed attempt does not stop the others; once every started attempt has failed, the call rejects with the primary's error and no further hedge starts; an already aborted signal never calls `fn`; an abort rejects at once and aborts every running attempt; `hedged` uses `initial` until `window / 5` winner latencies are recorded, then the nearest-rank percentile of the latest `window`.
+- **observers (stage 3):** every `start` has exactly one `finish`; attempts and waits are reported at their end with measured durations, 0 ms waits never; outcomes classify `AbortError`, `TimeoutError`, `BreakerOpenError`, `QueueClearedError`; a throwing `onEvent` changes nothing; `around` wraps every attempt and its exception fails that attempt; observed instances delegate every other member.
+- **createFetch (stage 3):** default retries only idempotent methods on retryable statuses and network errors; `Retry-After` is honoured; retried response bodies are cancelled; exhausted statuses resolve with the last response, exhausted errors reject with `RetryError`; a `ReadableStream` body is sent once; a `Request` input is cloned per attempt; `timeout` is per attempt and stops at the headers; the caller's signal still aborts a resolved body; every attempt goes through the limiter; dedupe joins only `GET`/`HEAD` with equal method, URL and headers, hands each caller a clone and aborts the shared call only when all callers aborted.
+- **distributed limiter (stage 3):** one `take` in flight per key per process; FIFO per key; an aborted waiter leaves at once and a start recorded for an aborted head goes to the next waiter; store errors reject (or run with `failOpen`); no timer while nobody waits. `memoryRateStore` and `redisStore` pass one shared `RateStore` contract suite.
 - **debounce/throttle/latest/dedupe:**
   - only the last call is executed;
   - `share` and `reject` modes for superseded calls;
@@ -313,15 +403,20 @@ promisepilot/
 - AIMD: with random `min`, `max`, `decrease` and sequences of successes, overload errors and other errors, the limit stays in `[min, max]`, no task starts while `concurrency` tasks already run, and a burst of concurrent overload errors decreases the limit exactly once.
 - Hedge: with random delays, `maxHedges` and attempt durations and outcomes, attempts start exactly at multiples of `delay` while the race is open, the earliest success wins (the primary's error when all fail), exactly the attempts still in flight are aborted, and no timer is left.
 - For `latest`, with random sequences of calls and response times, the final value always corresponds to the last call.
+- Observers (stage 3): with random operations (outcomes, waits, aborts), every `start` has exactly one `finish`, ids are unique, attempts are numbered 1..n, the events of one operation are in time order, and the observed result equals the unobserved one.
+- `createFetch` (stage 3): with random sequences of statuses, network errors and timeouts, attempts ≤ `retries + 1`, a method outside `retry.methods` is attempted once, every retried response body is cancelled, and the call settles exactly once as specified.
+- Distributed limiter (stage 3): with N simulated processes sharing one `memoryRateStore` and random arrivals and aborts, no window of `interval` ms holds more than `limit` starts, every task settles once, and no timer is left.
 
 ### 6.3 Leaks and reliability
 
 - Listener leak test: wrap `AbortSignal.prototype.addEventListener` and `removeEventListener` with a counter, run 10 000 operations with one long-lived signal; the difference must be 0.
 - Unhandled rejections test: a global `unhandledRejection` handler fails the test. All cancellation paths are covered.
-- Memory test (Node, `--expose-gc`): after 100 000 tasks through the limiter, the heap returns to its initial level ±5 %; the same after 100 000 tasks over 25 000 keys of a keyed limiter, all of them dropped.
+- Memory test (Node, `--expose-gc`): after 100 000 tasks through the limiter, the heap returns to its initial level ±5 %; the same after 100 000 tasks over 25 000 keys of a keyed limiter, all of them dropped; the same for the distributed limiter's per-key queues and `@promisepilot/otel`'s open-span map (stage 3).
+- The listener-leak and unhandled-rejection tests also cover `createFetch` (with native `AbortSignal.any`), the distributed limiter and every observer (stage 3).
 
 ### 6.4 Compatibility and CI
 
+- Since stage 3 (workspace): lint, format and typecheck once at the root; tests, coverage, build, `size-limit` and publish checks per package; Redis integration tests against Redis 7, Valkey 8 and an Upstash REST emulator (`hiett/serverless-redis-http`) as service containers; React tests on React 18 and 19; `@promisepilot/otel` against `@opentelemetry/sdk-trace-base` with an in-memory exporter.
 - Vitest on Node 22/24, a `dist` smoke test on Node 20, Bun and Deno, browsers via Vitest browser mode. The `anySignal` fallback is checked by a unit test that replaces `AbortSignal.any`.
 - Types: `expectTypeOf` checks inference of argument and result types in `wrap`, `retryable`, `debounceAsync`.
 - `publint`, `attw`, `size-limit`.
@@ -460,10 +555,27 @@ MIT © Your Name
     "./breaker": { "types": "./dist/breaker.d.ts", "import": "./dist/breaker.js", "require": "./dist/breaker.cjs" },
     "./batch":   { "types": "./dist/batch.d.ts",   "import": "./dist/batch.js",   "require": "./dist/batch.cjs" },
     "./hedge":   { "types": "./dist/hedge.d.ts",   "import": "./dist/hedge.js",   "require": "./dist/hedge.cjs" },
+    "./observe": { "types": "./dist/observe.d.ts", "import": "./dist/observe.js", "require": "./dist/observe.cjs" },
+    "./fetch":   { "types": "./dist/fetch.d.ts",   "import": "./dist/fetch.js",   "require": "./dist/fetch.cjs" },
+    "./distributed": { "types": "./dist/distributed.d.ts", "import": "./dist/distributed.js", "require": "./dist/distributed.cjs" },
     "./testing": { "types": "./dist/testing.d.ts", "import": "./dist/testing.js", "require": "./dist/testing.cjs" }
   }
 }
 ```
+
+The real `exports` keep the nested `import`/`require` layout with separate `.d.ts`/`.d.cts` (ADR 4).
+
+**Scoped packages (stage 3)** live in the same workspace and are released independently (ADR 29):
+
+| Package | Exports | Peers |
+|---|---|---|
+| `@promisepilot/redis` | `redisStore` | `promisepilot >=0.N.0 <1` |
+| `@promisepilot/otel` | `otelObserver` | `promisepilot`, `@opentelemetry/api ^1.9.0` |
+| `@promisepilot/react` | `useDebouncedAsync`, `useLatestAsync` | `promisepilot`, `react >=18` |
+
+Each has `publishConfig: { access: "public", provenance: true }`, `sideEffects: false`, ESM + CJS with types, `engines.node >= 20`, its own README and CHANGELOG, and no runtime
+`dependencies`. The npm organization `promisepilot` is created by the maintainer, who also does the
+first publish of each scoped package and adds its trusted publisher (ADR 29).
 
 The `p-limit` and `p-retry` keywords help people find the package when migrating. This is acceptable practice, but the README must not present the package as either of them.
 
@@ -657,16 +769,140 @@ function hedged<A extends unknown[], T>(fn: (...args: [...A, AbortSignal]) => Pr
 
 ### Stage 3: integrations
 
-- **`promisepilot/fetch`:** `createFetch({ retry, limiter, timeout, dedupe })` returns a wrapped `fetch` with ready-made policies. This is the most common scenario and will become the main example in the README.
-- **Distributed rate limit:** a `RateStore` interface (`increment(key, window)`) and separate packages `@promisepilot/redis`, `@promisepilot/upstash` for backends with multiple instances. The core stays dependency-free.
-- **Observability:** `onEvent` hooks in an OpenTelemetry-compatible format (attempt, wait, start, finish), and an optional `@promisepilot/otel`.
-- **React hooks** in a separate package `@promisepilot/react`: `useDebouncedAsync`, `useLatest` with automatic abort on unmount.
+Designed in a grilling pass (`docs/design/stage-3.md`, Q1–Q74; ADRs 28–35); the decisions below are
+final. Implementation slices are drafted in `.scratch/stage-3/`. Shared rules for every stage-3
+feature:
+
+- **Workspace.** The repository is a pnpm workspace; the core lives in `packages/promisepilot`,
+  scoped packages in `packages/<name>` (ADR 28). Packages are versioned independently; scoped
+  packages peer-depend on `promisepilot >=0.N.0 <1` and never bundle it (ADR 29).
+- **Releases.** `release.yml` runs `scripts/release.mjs`: for every public package in dependency
+  order, `pnpm pack` + `npm publish <tgz>` (OIDC, provenance) when its version is not on npm, and a
+  `<name>@<version>` tag and GitHub release when missing (ADR 29). `Needs: maintainer`: the npm
+  organization `promisepilot`, and for each scoped package the first publish by hand and its
+  trusted publisher.
+- **Core budget.** Existing primitives get no new options; every stage-2 budget stays. The new core
+  subpaths `./observe`, `./fetch` and `./distributed` are not re-exported from the root, which
+  keeps its 6.5 kB budget (ADR 30).
+- **One feature per release**, as in stage 2: each core feature is a core minor release; each
+  scoped package starts at `0.1.0`.
+- **Same test bar as stage 2**: unit tests on the manual clock, fast-check properties, listener-leak
+  and unhandled-rejection coverage on every cancellation path, `expectTypeOf` type tests, 100%
+  coverage (per package for scoped packages), dist smoke on Node 20, Bun and Deno where the package
+  runs there. Each feature updates this spec, adds ADRs where it decides open details, glossary
+  terms, README sections and a changeset.
+
+#### Observers (`promisepilot/observe`)
+
+API in §4. Events come from opt-in observers that wrap a primitive or an instance and return a
+drop-in replacement; primitives get no `onEvent` option (ADR 31).
+
+- Every call is an **operation** with a process-unique `id`: `start` when called, then `wait` and
+  `attempt` events, then exactly one `finish`. `wait`, `attempt` and `finish` are emitted when what
+  they describe ends, with its measured duration. Waits of 0 ms and waits cut by an abort are not
+  reported.
+- Attributes are flat strings, numbers and booleans: `promisepilot.source` (`retry`, `hedge`,
+  `limiter`, `keyed_limiter`, `breaker`, `fetch`), `promisepilot.name`, `promisepilot.attempt`,
+  `promisepilot.attempts`, `promisepilot.duration_ms`, `promisepilot.outcome`,
+  `promisepilot.wait.kind` (`queue`, `backoff`), `promisepilot.breaker.state`, `promisepilot.key`
+  (only with `keyAttribute`), `error.type` (the error's `name`, or a thrown response's status), and
+  for fetch `http.request.method`, `server.address`, `server.port`, `http.response.status_code`.
+- Outcomes: `success`, `error`, `aborted` (`AbortError`), `timeout` (`TimeoutError`), `rejected`
+  (`BreakerOpenError`, `QueueClearedError`), classified by `name`.
+- Retry: an attempt per call of `fn`; a `backoff` wait from `onRetry` to the next attempt (the
+  user's `onRetry` still runs). Hedge: an attempt per call of `fn`, the primary is 1, losers end
+  `aborted`. Limiter: a `queue` wait from `run` to the call of `fn`, one attempt. Keyed limiter:
+  the same per key; `get(key)` returns an observed limiter. Breaker: `start` carries the state; a
+  refused call finishes `rejected` with no attempt.
+- `around(info, fn)` wraps every attempt (for tracing contexts); its exceptions fail the attempt.
+  Exceptions from `onEvent` are ignored. Observers add no listeners and no timers, and never change
+  a result.
+- Budgets: `observeLimiter` ≤ 0.45 kB; `observeRetry` ≤ 1.6 kB with `retry`; whole subpath ≤ 2.3 kB.
+
+#### Wrapped fetch (`promisepilot/fetch`)
+
+API in §4. `createFetch(opts)` returns a function with `fetch`'s signature and becomes the README's
+main example (ADR 32).
+
+- Policy order: dedupe → retry → limiter → timeout → fetch. Every attempt takes a limiter slot and
+  counts against the rate; no slot is held during backoff.
+- `input` and `init` pass through unchanged except `signal` (platform options survive); a `Request`
+  input is cloned per attempt; the underlying `fetch` is `opts.fetch` or `globalThis.fetch` read at
+  every call.
+- Retry is on by default (`retries: 2`); `retry: false` disables it. Retried: methods in
+  `retry.methods` (default `GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT`, `DELETE`) on a status in
+  `retry.statuses` (default 408, 425, 429, 500, 502, 503, 504) or a `retryOn.network()` error.
+  `Retry-After` is honoured. A user `shouldRetry` replaces the predicate and sees the response or
+  error. An `init.body` that is a `ReadableStream` makes the call a single attempt.
+- Settling: a response that is not retried resolves, whatever its status; exhausted retries on a
+  status resolve with the last response; exhausted retries on an error reject with `RetryError`;
+  other errors reject as they are; aborts with `AbortError`; `retry.totalTimeout` with
+  `TimeoutError`. Retried responses have their body cancelled.
+- `timeout`: per attempt, until the headers (`TimeoutError`, retried); the body is not covered.
+- Signals: `init.signal` aborts waits and attempts and still aborts the body after the call
+  resolved; nothing of ours aborts a resolved response. Under the `anySignal` fallback the combined
+  signal keeps one listener on the caller's signal until it aborts or is collected (the only
+  deliberate exception to the no-leftover-listener rule).
+- `limiter`: a `Runner` or a function of `{ method, url, headers }` returning one (per host, per
+  key) or `undefined`.
+- `dedupe` (off by default): joins concurrent `GET`/`HEAD` calls without a body whose method, URL
+  and sorted headers are equal (or whose `key` is equal); every caller gets a `response.clone()`;
+  a caller's abort rejects that caller only; the shared call aborts when all its callers aborted;
+  nothing is cached after settling.
+- `onEvent`: `source: 'fetch'` events with HTTP attributes; the full URL is never emitted.
+- Budget: `createFetch` ≤ 2.3 kB including `retry`; whole subpath ≤ 2.3 kB.
+
+#### Distributed rate limit (`promisepilot/distributed`, `@promisepilot/redis`)
+
+API in §4 (ADR 33, ADR 34).
+
+- `RateStore.take(key, { limit, interval })` atomically records a start and resolves `0`, or
+  records nothing and resolves the ms to wait. The limit is the sliding window of the local
+  `{ limit, interval }`: across all processes sharing a store and key, at most `limit` starts in
+  any `interval` ms, on the store's clock.
+- `createDistributedLimiter` limits the rate only (compose a local `createLimiter` for
+  concurrency). Per key, callers queue FIFO and only the head calls `take`; a wait is one timer for
+  the returned ms; no timer while nobody waits; an aborted waiter leaves at once; a start recorded
+  for an aborted head goes to the next waiter. Store errors reject the caller unless `failOpen`.
+  Options are validated at creation (`limit` integer ≥ 1, `interval` finite > 0; `RangeError`).
+- `memoryRateStore({ clock })` is the in-memory reference implementation.
+- `@promisepilot/redis`: `redisStore(client)` for ioredis/iovalkey, node-redis v4/v5 and
+  `@upstash/redis` (detected by shape; no runtime dependencies). One sorted set per key, a Lua
+  sliding-window log on server `TIME`, `EVALSHA` with a precomputed SHA-1 and `EVAL` on
+  `NOSCRIPT`. Redis ≥ 7, Valkey ≥ 7.2, Upstash. No `@promisepilot/upstash` package.
+- Budgets: `createDistributedLimiter` ≤ 0.7 kB; `memoryRateStore` ≤ 0.35 kB; `./distributed`
+  whole ≤ 0.9 kB; `redisStore` ≤ 0.8 kB.
+
+#### OpenTelemetry (`@promisepilot/otel`)
+
+- `otelObserver({ tracer?, tracerName? })` returns an `Observer`. One `INTERNAL` span per
+  operation, named `promisepilot.name` or `promisepilot.<source>`, parented on the active context
+  at `start`; one child span per attempt, started in `around` (the attempt runs in its context, so
+  HTTP client spans nest) and ended by the `attempt` event; `wait` events become span events at the
+  wait's start time. `error`, `timeout` and `rejected` set status `ERROR` and record the exception;
+  `aborted` leaves it unset. Times come from the events.
+- Open spans are kept by `id` and dropped at `finish`. No metrics in stage 3.
+- Peers `@opentelemetry/api ^1.9.0`, `promisepilot`. Budget ≤ 0.6 kB with the API external.
+
+#### React hooks (`@promisepilot/react`)
+
+- `useDebouncedAsync(fn, wait, { leading, trailing, maxWait })` and `useLatestAsync(fn)` (not
+  `useLatest`, which names a common ref hook) return `{ status, data, error, run, cancel }` (plus
+  `flush` for the debounced one). `run` returns nothing (ADR 35).
+- `run` sets `pending` at once; success sets `data` and clears `error`; failure sets `error` and
+  keeps `data`; superseded, cancelled and unmounted invocations never update state and an
+  `AbortError` is never stored; `cancel()` returns to the last settled status.
+- `run`/`cancel`/`flush` are stable; `fn` is read from a ref; changing `wait` or an option recreates
+  the inner function; unmount cancels; StrictMode remounts work. `'use client'`; nothing runs during
+  render.
+- Peers `react >=18`, `promisepilot`. Budgets with `react` external: `useDebouncedAsync` ≤ 1.3 kB
+  including `debounceAsync`, `useLatestAsync` ≤ 1.0 kB, whole ≤ 1.5 kB.
 
 ### Stage 4: promotion
 
 - An article "Why your debounce returns stale results" with an interactive demo of the race.
 - A comparison table with p-* and bottleneck (size, cancellation, leaks, composition) with reproducible benchmarks in the repository.
-- A codemod (`npx promisepilot-migrate`) on jscodeshift to replace `p-retry` and `p-limit` automatically.
+- A codemod (`npx @promisepilot/migrate`, bin `promisepilot-migrate`, in `packages/migrate`; decided in the stage-3 pass) on jscodeshift to replace `p-retry` and `p-limit` automatically.
 
 ### Metrics
 

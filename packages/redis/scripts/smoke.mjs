@@ -11,7 +11,7 @@ const fake = (methods, reply) => {
   let loaded = false
   const client = {}
   for (const method of methods)
-    client[method] = async (...args) => {
+    client[method] = async () => {
       calls.push(method)
       if (method.toLowerCase() === 'evalsha' && !loaded)
         throw new Error('NOSCRIPT No matching script.')

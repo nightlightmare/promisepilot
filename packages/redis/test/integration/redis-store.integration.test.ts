@@ -123,6 +123,7 @@ describe.each(list)('$name', (server) => {
     polling.on = false
     await poll
     for (const [member, score] of await main.log(key)) seen.set(member, score)
+    // oxlint-disable-next-line unicorn/no-array-sort -- a fresh array
     const times = [...seen.values()].sort((a, b) => a - b)
     // Every recorded start was seen, and about 1500 / 250 × 5 starts happened.
     expect(times).toHaveLength(taken)

@@ -319,6 +319,22 @@ const loadTab = latest((id: string, signal: AbortSignal) => api.getTab(id, { sig
 // switching tabs quickly aborts previous requests; their promises reject with AbortError
 ```
 
+### In React
+
+[`@promisepilot/react`](https://github.com/nightlightmare/promisepilot/tree/main/packages/react#readme)
+wraps `debounceAsync` and `latest` in hooks that render `{ status, data, error }` and abort on
+unmount, so stale results and `AbortError`s never reach your components:
+
+```tsx
+import { useDebouncedAsync } from '@promisepilot/react'
+
+const { status, data, run } = useDebouncedAsync(
+  (q: string, signal: AbortSignal) => api.search(q, { signal }),
+  300,
+)
+// <input onChange={(e) => run(e.target.value)} />
+```
+
 ## Throttle and dedupe
 
 ```ts

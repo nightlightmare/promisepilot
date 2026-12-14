@@ -925,12 +925,16 @@ implemented.**
   `flush` for the debounced one). `run` returns nothing (ADR 35).
 - `run` sets `pending` at once; success sets `data` and clears `error`; failure sets `error` and
   keeps `data`; superseded, cancelled and unmounted invocations never update state and an
-  `AbortError` is never stored; `cancel()` returns to the last settled status.
+  `AbortError` is never stored (one from the latest invocation acts as a cancel); `cancel()`
+  returns to the last settled status.
 - `run`/`cancel`/`flush` are stable; `fn` is read from a ref; changing `wait` or an option recreates
   the inner function; unmount cancels; StrictMode remounts work. `'use client'`; nothing runs during
   render.
 - Peers `react >=18`, `promisepilot`. Budgets with `react` external: `useDebouncedAsync` ≤ 1.3 kB
-  including `debounceAsync`, `useLatestAsync` ≤ 1.0 kB, whole ≤ 1.5 kB.
+  including `debounceAsync` (1.11 kB), `useLatestAsync` ≤ 1.0 kB (0.84 kB), whole ≤ 1.5 kB
+  (1.2 kB). ADR 38 records the details settled in implementation: the inner function is created
+  by the first `run`, only the latest `run` touches state, and how the budgets and React 18 tests
+  are run.
 
 ### Stage 4: promotion
 

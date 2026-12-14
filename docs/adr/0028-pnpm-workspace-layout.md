@@ -31,3 +31,13 @@ cannot stay at the root.
 Paths change in CI, docs and contributor habits (`pnpm --filter promisepilot ...`), and `git log`
 of moved files needs `--follow`. The move is one mechanical PR with no published change. Going
 back to a single package would mean moving integrations to other repositories.
+
+## Implementation notes
+
+- The root `vitest.config.ts` only lists `packages/*` as projects (Vitest reads coverage options
+  from the root config alone); `pnpm -r coverage` runs each package's own config, so the core keeps
+  its thresholds and writes `packages/promisepilot/coverage/`.
+- Bench-only dev dependencies (`tinybench`, `p-limit`, `p-queue`, `p-retry`) live in the core's
+  `package.json`; shared tooling stays at the root.
+- The core's `repository` field gains `"directory": "packages/promisepilot"`, so npm links to the
+  package's directory and provenance points at it. The tarball's file list is unchanged.

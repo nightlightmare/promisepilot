@@ -136,12 +136,16 @@ export function createFetch(opts: FetchOptions = {}): Fetch {
       retry<Response>(
         ({ attempt: n, signal: run }) => {
           if (n > 1) op?.wait('backoff', paused)
+          const call = (s: AbortSignal) => (op ? op.attempt(() => attempt(s), s, n) : attempt(s))
+          if (!runner) return call(run)
           const queued = op?.now()
-          const go = (s: AbortSignal) => {
-            op?.wait('queue', queued)
-            return op ? op.attempt(() => attempt(s), s, n) : attempt(s)
-          }
-          return runner ? runner.run(go, { signal: run }) : go(run)
+          return runner.run(
+            (s) => {
+              op?.wait('queue', queued)
+              return call(s)
+            },
+            { signal: run },
+          )
         },
         {
           clock,

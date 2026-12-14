@@ -95,7 +95,8 @@ export function rateStoreContract(
       expect(await store.take(key, rule)).toBe(0)
       const wait = await store.take(key, rule)
       expect(wait).toBeGreaterThan(0)
-      expect(wait).toBeLessThanOrEqual(60)
+      // A real server rounds the wait up to whole ms, and a timer may fire just before its tick.
+      expect(wait).toBeLessThanOrEqual(61)
     })
 
     it.runIf(exact)('slides the window exactly', async () => {

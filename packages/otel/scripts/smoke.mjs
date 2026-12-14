@@ -29,7 +29,7 @@ const check = async ({ otelObserver }) => {
       if (attempt < 2) throw new Error('flaky')
       return 'ok'
     },
-    { minDelay: 1, jitter: 'none' },
+    { minDelay: 20, jitter: 'none' }, // longer than a Date.now() tick, so the wait is reported
   )
   assert.equal(value, 'ok')
   const spans = exporter.getFinishedSpans()

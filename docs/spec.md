@@ -231,9 +231,10 @@ interface PilotEvent {
   attributes: PilotAttributes;         // promisepilot.* and semantic-convention names
 }
 type OnEvent = (event: PilotEvent) => void;
+interface AttemptInfo { id: number; attempt: number; attributes: PilotAttributes }
 type Observer = OnEvent | {
   onEvent: OnEvent;
-  around?: <T>(info: { id: number; attempt: number; attributes: PilotAttributes }, fn: () => T) => T;
+  around?: <T>(info: AttemptInfo, fn: () => T) => T;  // runs every attempt; its exception fails it
 };
 interface ObserveOptions { name?: string; clock?: Clock }
 function observeRetry(observer: Observer, opts?: ObserveOptions): typeof retry;
@@ -796,7 +797,7 @@ feature:
   runs there. Each feature updates this spec, adds ADRs where it decides open details, glossary
   terms, README sections and a changeset.
 
-#### Observers (`promisepilot/observe`)
+#### Observers (`promisepilot/observe`, implemented)
 
 API in §4. Events come from opt-in observers that wrap a primitive or an instance and return a
 drop-in replacement; primitives get no `onEvent` option (ADR 31).
@@ -821,7 +822,13 @@ drop-in replacement; primitives get no `onEvent` option (ADR 31).
 - `around(info, fn)` wraps every attempt (for tracing contexts); its exceptions fail the attempt.
   Exceptions from `onEvent` are ignored. Observers add no listeners and no timers, and never change
   a result.
-- Budgets: `observeLimiter` ≤ 0.45 kB; `observeRetry` ≤ 1.6 kB with `retry`; whole subpath ≤ 2.3 kB.
+- Budgets: `observeLimiter` ≤ 0.9 kB (851 B at release); `observeRetry` ≤ 1.9 kB with `retry`
+  (1.86 kB); whole subpath ≤ 2.65 kB (2.62 kB). The design estimates (0.45, 1.6 and 2.3 kB) did
+  not fit the event model; ADR 36 records the measured limits and the details settled in
+  implementation: an attempt still running when its operation settles (a hedge loser, a retry
+  attempt past `attemptTimeout`, an aborted running limiter task) ends then, with its aborted
+  signal's reason or the operation's error, so `finish` is always last; `error.type` falls back to
+  `_OTHER`; observed instances are `Proxy`-based drop-ins that bind delegated methods.
 
 #### Wrapped fetch (`promisepilot/fetch`)
 

@@ -4,7 +4,7 @@ export {
   observeKeyedLimiter,
   observeLimiter,
   observeRetry,
-} from './observe'
+} from './observers'
 export type {
   AttemptInfo,
   ObserveOptions,

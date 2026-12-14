@@ -21,7 +21,7 @@ Works in Node 20+, Bun, Deno, browsers and Workers. ESM and CommonJS, fully type
 > **Status:** pre-1.0; see the [changelog](./CHANGELOG.md) for release history. The package ships the core primitives, retry, the limiter (concurrency, rate
 > limit with a sliding window or a token bucket, priorities) with `mapLimit`, the timing helpers (`debounceAsync`, `throttleAsync`,
 > `latest`, `dedupe`), a circuit breaker (`createBreaker`), DataLoader-like batching (`batch`),
-> hedged requests (`hedge`, `hedged`) and a manual clock for tests (`promisepilot/testing`).
+> hedged requests (`hedge`, `hedged`), observers for logs and traces (`promisepilot/observe`) and a manual clock for tests (`promisepilot/testing`).
 
 ## Why
 
@@ -306,6 +306,73 @@ const getUser = retryable(
 | Count every attempt, wait for half-open             | `retryable(breaker.wrap(fn))`    |
 | Count whole retry runs, fail fast when open         | `breaker.wrap(retryable(fn))`    |
 | Don't take a limiter slot while the breaker is open | `breaker.wrap(limiter.wrap(fn))` |
+
+## Observability
+
+Wrap a primitive or an instance with an **observer** from `promisepilot/observe` and use the result
+instead: it has the same signature (or is a drop-in instance) and emits events. The primitives
+themselves never change, and you pay nothing unless you observe.
+
+```ts
+import { createLimiter, retryOn } from 'promisepilot'
+import { observeLimiter, observeRetry, type PilotEvent } from 'promisepilot/observe'
+
+// A console logger: one line per event.
+const log = (e: PilotEvent) => {
+  const { 'promisepilot.source': source, 'promisepilot.name': name, ...rest } = e.attributes
+  console.log(`#${e.id} ${name ?? source} ${e.type}`, rest, e.error ?? '')
+}
+
+const retry = observeRetry(log, { name: 'users' }) // same signature as retry
+const limiter = observeLimiter(createLimiter({ concurrency: 4 }), log, { name: 'db' })
+
+const user = await retry(({ signal }) => api.getUser(id, { signal }), {
+  shouldRetry: retryOn.status(),
+})
+// #1 users start {}
+// #1 users attempt { 'promisepilot.attempt': 1, 'promisepilot.duration_ms': 87, 'promisepilot.outcome': 'error', 'error.type': '503' } Response {...}
+// #1 users wait { 'promisepilot.wait.kind': 'backoff', 'promisepilot.duration_ms': 143 }
+// #1 users attempt { 'promisepilot.attempt': 2, 'promisepilot.duration_ms': 64, 'promisepilot.outcome': 'success' }
+// #1 users finish { 'promisepilot.attempts': 2, 'promisepilot.duration_ms': 294, 'promisepilot.outcome': 'success' }
+```
+
+Every call is an **operation** with a process-unique `id`: a `start` event when it is called, then
+`wait` and `attempt` events, then exactly one `finish`. `wait`, `attempt` and `finish` are emitted
+when what they describe ends, with its measured `promisepilot.duration_ms`; `time` is `clock.now()`
+(epoch ms by default). Waits of 0 ms and waits cut short by an abort are not reported.
+
+| Observer                                      | Attempts                                    | Waits                                         |
+| --------------------------------------------- | ------------------------------------------- | --------------------------------------------- |
+| `observeRetry(observer, opts?)`               | every call of `fn`                          | `backoff`: from `onRetry` to the next attempt |
+| `observeHedge(observer, opts?)`               | every call of `fn` (the primary is 1)       | none                                          |
+| `observeLimiter(limiter, observer, opts?)`    | one, when `fn` starts                       | `queue`: from `run` to the start of `fn`      |
+| `observeKeyedLimiter(keyed, observer, opts?)` | as the limiter; `get(key)` is observed too  | `queue`                                       |
+| `observeBreaker(breaker, observer, opts?)`    | one; none when the breaker refuses the call | none                                          |
+
+Attributes are flat strings, numbers and booleans, ready for any OpenTelemetry API:
+
+| Attribute                    | On                            | Value                                                                 |
+| ---------------------------- | ----------------------------- | --------------------------------------------------------------------- |
+| `promisepilot.source`        | every event                   | `retry`, `hedge`, `limiter`, `keyed_limiter`, `breaker` (and `fetch`) |
+| `promisepilot.name`          | every event                   | the observer's `name` option, if given                                |
+| `promisepilot.key`           | every event (keyed limiter)   | `keyAttribute(key)`, only if you give one: keys may be personal data  |
+| `promisepilot.breaker.state` | `start` (breaker)             | the state at the call                                                 |
+| `promisepilot.wait.kind`     | `wait`                        | `queue` or `backoff`                                                  |
+| `promisepilot.attempt`       | `attempt`                     | 1-based attempt number                                                |
+| `promisepilot.attempts`      | `finish`                      | attempts started                                                      |
+| `promisepilot.duration_ms`   | `wait`, `attempt`, `finish`   | measured duration (`finish`: since `start`)                           |
+| `promisepilot.outcome`       | `attempt`, `finish`           | `success`, `error`, `aborted`, `timeout` or `rejected`                |
+| `error.type`                 | failed `attempt` and `finish` | the error's `name`, or a thrown `Response`'s status (`'503'`)         |
+
+Outcomes are classified by the error's `name`: `AbortError` is `aborted`, `TimeoutError` is
+`timeout`, `BreakerOpenError` and `QueueClearedError` (refused without running) are `rejected`,
+anything else is `error`. A failed event also carries the original value as `error`.
+
+An observer is an `onEvent` function or `{ onEvent, around }`: `around(info, fn)` runs every attempt
+(call `fn` and return its result), so a tracing adapter can run it inside a span's context; an
+exception from `around` fails that attempt. Exceptions from `onEvent` are ignored: observation never
+changes a result. Observers add no abort listeners and no timers. For OpenTelemetry spans, use
+`@promisepilot/otel`.
 
 ## Timeouts that actually cancel
 
@@ -617,6 +684,51 @@ winning attempt (from that attempt's start to its success) in a ring buffer of t
 latencies, shared by all its calls. Until `window / 5` are recorded it waits `initial` ms; then it
 waits the `percentile` (0–100, nearest rank: `95` is p95, `100` the slowest) of the buffer, read
 whenever a hedge is scheduled. Failed and aborted calls record nothing.
+
+### `promisepilot/observe`
+
+Exports `observeRetry`, `observeHedge`, `observeLimiter`, `observeKeyedLimiter`, `observeBreaker`
+and the `PilotEvent`, `PilotAttributes`, `OnEvent`, `Observer`, `AttemptInfo` and `ObserveOptions`
+types. It is not re-exported from `promisepilot`. See [Observability](#observability) for the event
+model.
+
+```ts
+interface PilotEvent {
+  type: 'start' | 'wait' | 'attempt' | 'finish'
+  id: number // operation id, unique per process
+  time: number // clock.now() when it happened (ended)
+  error?: unknown // failed attempt or finish
+  attributes: PilotAttributes // Record<string, string | number | boolean>
+}
+type Observer = OnEvent | { onEvent: OnEvent; around?: <T>(info: AttemptInfo, fn: () => T) => T }
+interface AttemptInfo {
+  id: number
+  attempt: number
+  attributes: PilotAttributes
+}
+interface ObserveOptions {
+  name?: string
+  clock?: Clock
+} // clock: only now() is used
+```
+
+#### `observeRetry(observer, opts?)` and `observeHedge(observer, opts?)`
+
+Return functions with the exact signatures of `retry` and `hedge`. Retry: the caller's `onRetry`
+still runs; an attempt cut by `attemptTimeout` ends `timeout` when the timeout hits, even if `fn`
+ignores its signal. Hedge: losers still running when an attempt wins end `aborted` (before
+`finish`).
+
+#### `observeLimiter(limiter, observer, opts?)`, `observeKeyedLimiter(keyed, observer, opts?)`, `observeBreaker(breaker, observer, opts?)`
+
+Return drop-in instances: `run` is observed, `wrap` (and a keyed limiter's `get(key)`) go through it,
+and every other member, getters included, is the instance's own. `observeKeyedLimiter` takes
+`keyAttribute?: (key) => string | undefined` to emit `promisepilot.key`.
+
+- A task aborted while queued, a call with an already aborted signal and a call the breaker refuses
+  emit `start` and `finish` only.
+- An attempt still running when its operation settles (a running limiter task whose signal aborts,
+  a hedge loser) ends with it; its late result is ignored.
 
 ## Testing your code
 

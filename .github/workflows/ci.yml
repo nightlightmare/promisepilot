@@ -55,6 +55,30 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r test
 
+  # @promisepilot/react supports React >= 18: its tests and types also run against React 18
+  # (the lockfile pins 19; the 18 leg swaps the versions in before testing).
+  test-react:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        react: [18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - if: matrix.react != 19
+        run: >-
+          pnpm --filter @promisepilot/react add -D
+          react@${{ matrix.react }} react-dom@${{ matrix.react }}
+          @types/react@${{ matrix.react }} @types/react-dom@${{ matrix.react }}
+      - run: pnpm --filter @promisepilot/react typecheck
+      - run: pnpm --filter @promisepilot/react test
+
   # Dev tooling needs Node 22+, so older/alternative runtimes run a smoke test against the built dist.
   smoke:
     runs-on: ubuntu-latest
@@ -80,6 +104,7 @@ jobs:
           node packages/promisepilot/scripts/smoke.mjs
           node packages/otel/scripts/smoke.mjs
           node packages/redis/scripts/smoke.mjs
+          node packages/react/scripts/smoke.mjs
       - if: matrix.runtime == 'bun'
         uses: oven-sh/setup-bun@v2
       - if: matrix.runtime == 'bun'

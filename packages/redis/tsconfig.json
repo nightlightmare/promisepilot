@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // Type-check against the core's source, so no build is needed first (CI typechecks before
+    // building). The core stays external in dist: it is a peer dependency.
+    "paths": { "promisepilot/*": ["../promisepilot/src/*/index.ts"] }
+  },
+  "include": ["src", "test"]
+}

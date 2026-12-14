@@ -1,7 +1,6 @@
 {
   "name": "promisepilot",
   "version": "0.0.0",
-  "private": true,
   "description": "Retry with backoff, rate limiter, concurrency queue, async debounce/throttle, timeouts. AbortSignal-first, zero deps, TS.",
   "keywords": [
     "abort",

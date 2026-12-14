@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // Typecheck and tests read the core from source, so they run before it is built. The build
+    // (tsconfig.build.json) resolves `promisepilot` to its published types instead.
+    "paths": {
+      "promisepilot/*": ["../promisepilot/src/*/index.ts"]
+    }
+  },
+  "include": ["src", "test"]
+}

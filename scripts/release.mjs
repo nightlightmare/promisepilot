@@ -1,7 +1,8 @@
 // Publishes and releases every public workspace package (ADR 29). Run by .github/workflows/release.yml
 // on every push to main; no dependencies, so it runs before `pnpm install`.
 //
-// For each non-private package under packages/, in dependency order (the core first), two
+// For each non-private package under packages/ (except a new one still at 0.0.0), in dependency
+// order (the core first), two
 // independent steps:
 //   - publish, when `npm view <name>@<version> version` does not print the version: `pnpm pack`
 //     (rewrites `workspace:` ranges, runs `prepack`), fail if the packed package.json still
@@ -32,14 +33,15 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 /**
- * Non-private packages in dependency order: a package comes after every workspace package it
+ * Non-private, versioned (not `0.0.0`) packages in dependency order: a package comes after every workspace package it
  * lists in `dependencies` or `peerDependencies`. Ties keep the order of `packages` (sorted by
  * directory). Throws on a cycle.
  *
  * @param {{ dir: string, manifest: Record<string, any> }[]} packages
  */
 export function orderPackages(packages) {
-  const pub = packages.filter((p) => !p.manifest.private)
+  // `0.0.0` is a new package waiting for its first version PR (changesets starts it at 0.1.0).
+  const pub = packages.filter((p) => !p.manifest.private && p.manifest.version !== '0.0.0')
   const names = new Set(pub.map((p) => p.manifest.name))
   const deps = new Map(
     pub.map((p) => [

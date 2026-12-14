@@ -56,6 +56,14 @@ describe('orderPackages', () => {
     expect(names(ordered)).toEqual(['promisepilot'])
   })
 
+  it('skips a new package still at 0.0.0, before its first version PR', () => {
+    const ordered = orderPackages([
+      pkg('@promisepilot/otel', { version: '0.0.0', peerDependencies: { promisepilot: '1' } }),
+      pkg('promisepilot'),
+    ])
+    expect(names(ordered)).toEqual(['promisepilot'])
+  })
+
   it('throws on a cycle', () => {
     expect(() =>
       orderPackages([

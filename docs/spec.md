@@ -905,9 +905,14 @@ is a separate slice.
   at `start`; one child span per attempt, started in `around` (the attempt runs in its context, so
   HTTP client spans nest) and ended by the `attempt` event; `wait` events become span events at the
   wait's start time. `error`, `timeout` and `rejected` set status `ERROR` and record the exception;
-  `aborted` leaves it unset. Times come from the events.
-- Open spans are kept by `id` and dropped at `finish`. No metrics in stage 3.
-- Peers `@opentelemetry/api ^1.9.0`, `promisepilot`. Budget ≤ 0.6 kB with the API external.
+  `aborted` leaves it unset. Times come from the events, except an attempt span's start:
+  `AttemptInfo` has no time, so it starts at `Date.now()` (the observers' default clock). The
+  attempt span is named `<operation span name> attempt`. A thrown value that is not an `Error`
+  (no `name` or `message`) is recorded as `{ name: error.type, message: String(value) }`.
+- Open spans are kept by `id` and dropped at `finish`; attempt spans by `id` and attempt number,
+  dropped at their `attempt` event. No metrics in stage 3.
+- Peers `@opentelemetry/api ^1.9.0`, `promisepilot >=0.2.0 <1`. Budget ≤ 0.6 kB with the API and
+  the core external. Measured: 0.57 kB.
 
 #### React hooks (`@promisepilot/react`)
 

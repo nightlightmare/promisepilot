@@ -30,7 +30,7 @@ jobs:
         id: badge
         run: echo "json=$(node scripts/coverage-badge.mjs)" >> "$GITHUB_OUTPUT"
       - run: pnpm -r build
-      - run: pnpm --filter promisepilot smoke
+      - run: pnpm -r smoke
       # The release script: unit tests, and its plan for this tree (read-only, no npm or gh writes).
       - run: pnpm test:scripts
       - run: node scripts/release.mjs --dry-run
@@ -76,15 +76,22 @@ jobs:
         with:
           node-version: 20
       - if: matrix.runtime == 'node20'
-        run: node packages/promisepilot/scripts/smoke.mjs
+        run: |
+          node packages/promisepilot/scripts/smoke.mjs
+          node packages/otel/scripts/smoke.mjs
       - if: matrix.runtime == 'bun'
         uses: oven-sh/setup-bun@v2
       - if: matrix.runtime == 'bun'
-        run: bun packages/promisepilot/scripts/smoke.mjs
+        run: |
+          bun packages/promisepilot/scripts/smoke.mjs
+          bun packages/otel/scripts/smoke.mjs
       - if: matrix.runtime == 'deno'
         uses: denoland/setup-deno@v2
       - if: matrix.runtime == 'deno'
-        run: deno run --allow-read packages/promisepilot/scripts/smoke.mjs
+        # The OpenTelemetry SDK reads OTEL_* variables, hence --allow-env for its smoke test.
+        run: |
+          deno run --allow-read packages/promisepilot/scripts/smoke.mjs
+          deno run --allow-read --allow-env packages/otel/scripts/smoke.mjs
 
   # The README coverage badge reads coverage.json from the `badges` branch through shields.io.
   # Only this job can write, and it runs no repo code: it force-pushes a one-commit branch.

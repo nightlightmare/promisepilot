@@ -64,3 +64,7 @@ the same release.
   so a dependent is never published before a core version it may need; a re-run continues from
   there. A missing or empty `CHANGELOG.md` section fails the release step instead of creating a
   release with empty notes.
+- **A new package lands at `0.0.0`** (stage 3, `@promisepilot/otel`). Its implementation PR adds it
+  at `0.0.0` with a minor changeset, so the version PR starts it at `0.1.0`. Between the two, the
+  script skips packages at `0.0.0`: otherwise every push to `main` would try to publish
+  `<name>@0.0.0` (and fail on its missing trusted publisher and `CHANGELOG.md` section).

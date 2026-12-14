@@ -1,0 +1,272 @@
+{
+  "name": "promisepilot",
+  "version": "0.1.0",
+  "description": "Retry with backoff, rate limiter, concurrency queue, async debounce/throttle, timeouts. AbortSignal-first, zero deps, TS.",
+  "keywords": [
+    "abort",
+    "abortsignal",
+    "async",
+    "backoff",
+    "batch",
+    "circuit-breaker",
+    "concurrency",
+    "dataloader",
+    "debounce",
+    "exponential-backoff",
+    "hedge",
+    "hedged-requests",
+    "p-limit",
+    "p-retry",
+    "promise",
+    "queue",
+    "rate-limit",
+    "retry",
+    "throttle",
+    "timeout"
+  ],
+  "homepage": "https://github.com/nightlightmare/promisepilot#readme",
+  "bugs": "https://github.com/nightlightmare/promisepilot/issues",
+  "license": "MIT",
+  "author": "nightlightmare",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nightlightmare/promisepilot.git",
+    "directory": "packages/promisepilot"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.cts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./retry": {
+      "import": {
+        "types": "./dist/retry.d.ts",
+        "default": "./dist/retry.js"
+      },
+      "require": {
+        "types": "./dist/retry.d.cts",
+        "default": "./dist/retry.cjs"
+      }
+    },
+    "./limiter": {
+      "import": {
+        "types": "./dist/limiter.d.ts",
+        "default": "./dist/limiter.js"
+      },
+      "require": {
+        "types": "./dist/limiter.d.cts",
+        "default": "./dist/limiter.cjs"
+      }
+    },
+    "./timing": {
+      "import": {
+        "types": "./dist/timing.d.ts",
+        "default": "./dist/timing.js"
+      },
+      "require": {
+        "types": "./dist/timing.d.cts",
+        "default": "./dist/timing.cjs"
+      }
+    },
+    "./breaker": {
+      "import": {
+        "types": "./dist/breaker.d.ts",
+        "default": "./dist/breaker.js"
+      },
+      "require": {
+        "types": "./dist/breaker.d.cts",
+        "default": "./dist/breaker.cjs"
+      }
+    },
+    "./batch": {
+      "import": {
+        "types": "./dist/batch.d.ts",
+        "default": "./dist/batch.js"
+      },
+      "require": {
+        "types": "./dist/batch.d.cts",
+        "default": "./dist/batch.cjs"
+      }
+    },
+    "./hedge": {
+      "import": {
+        "types": "./dist/hedge.d.ts",
+        "default": "./dist/hedge.js"
+      },
+      "require": {
+        "types": "./dist/hedge.d.cts",
+        "default": "./dist/hedge.cjs"
+      }
+    },
+    "./testing": {
+      "import": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "require": {
+        "types": "./dist/testing.d.cts",
+        "default": "./dist/testing.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "coverage": "vitest run --coverage",
+    "bench": "pnpm build && node bench/run.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "size": "size-limit",
+    "check:publish": "publint && attw --pack . --profile node16",
+    "prepack": "cp ../../README.md ../../LICENSE ."
+  },
+  "devDependencies": {
+    "p-limit": "^7.3.3",
+    "p-queue": "^10.0.0",
+    "p-retry": "^9.0.0",
+    "tinybench": "^6.2.5"
+  },
+  "size-limit": [
+    {
+      "name": ". (whole package)",
+      "path": "dist/index.js",
+      "gzip": true,
+      "limit": "6.5 kB"
+    },
+    {
+      "name": "./retry: retry()",
+      "path": "dist/retry.js",
+      "import": "{ retry }",
+      "gzip": true,
+      "limit": "1.2 kB"
+    },
+    {
+      "name": "./retry (whole subpath)",
+      "path": "dist/retry.js",
+      "gzip": true,
+      "limit": "1.7 kB"
+    },
+    {
+      "name": "./limiter: createLimiter()",
+      "path": "dist/limiter.js",
+      "import": "{ createLimiter }",
+      "gzip": true,
+      "limit": "1.25 kB"
+    },
+    {
+      "name": "./limiter: createLimiter() + tokenBucket()",
+      "path": "dist/limiter.js",
+      "import": "{ createLimiter, tokenBucket }",
+      "gzip": true,
+      "limit": "1.5 kB"
+    },
+    {
+      "name": "./limiter: createLimiter() + aimd()",
+      "path": "dist/limiter.js",
+      "import": "{ createLimiter, aimd }",
+      "gzip": true,
+      "limit": "1.6 kB"
+    },
+    {
+      "name": "./limiter: createKeyedLimiter()",
+      "path": "dist/limiter.js",
+      "import": "{ createKeyedLimiter }",
+      "gzip": true,
+      "limit": "1.6 kB"
+    },
+    {
+      "name": "./limiter (whole subpath)",
+      "path": "dist/limiter.js",
+      "gzip": true,
+      "limit": "2.45 kB"
+    },
+    {
+      "name": "./timing: debounceAsync()",
+      "path": "dist/timing.js",
+      "import": "{ debounceAsync }",
+      "gzip": true,
+      "limit": "0.9 kB"
+    },
+    {
+      "name": "./timing (whole subpath)",
+      "path": "dist/timing.js",
+      "gzip": true,
+      "limit": "1.2 kB"
+    },
+    {
+      "name": "./breaker: createBreaker()",
+      "path": "dist/breaker.js",
+      "import": "{ createBreaker }",
+      "gzip": true,
+      "limit": "0.8 kB"
+    },
+    {
+      "name": "./breaker (whole subpath)",
+      "path": "dist/breaker.js",
+      "gzip": true,
+      "limit": "0.85 kB"
+    },
+    {
+      "name": "./batch: batch()",
+      "path": "dist/batch.js",
+      "import": "{ batch }",
+      "gzip": true,
+      "limit": "0.85 kB"
+    },
+    {
+      "name": "./batch (whole subpath)",
+      "path": "dist/batch.js",
+      "gzip": true,
+      "limit": "0.9 kB"
+    },
+    {
+      "name": "./hedge: hedge()",
+      "path": "dist/hedge.js",
+      "import": "{ hedge }",
+      "gzip": true,
+      "limit": "0.7 kB"
+    },
+    {
+      "name": "./hedge: hedged()",
+      "path": "dist/hedge.js",
+      "import": "{ hedged }",
+      "gzip": true,
+      "limit": "0.8 kB"
+    },
+    {
+      "name": "./hedge (whole subpath)",
+      "path": "dist/hedge.js",
+      "gzip": true,
+      "limit": "0.9 kB"
+    },
+    {
+      "name": "./testing (whole subpath)",
+      "path": "dist/testing.js",
+      "gzip": true,
+      "limit": "0.5 kB"
+    }
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}

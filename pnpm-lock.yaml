@@ -29,24 +29,12 @@ importers:
       oxlint:
         specifier: ^1.89.0
         version: 1.89.0
-      p-limit:
-        specifier: ^7.3.3
-        version: 7.3.3
-      p-queue:
-        specifier: ^10.0.0
-        version: 10.0.0
-      p-retry:
-        specifier: ^9.0.0
-        version: 9.0.0
       publint:
         specifier: ^0.3.25
         version: 0.3.25
       size-limit:
         specifier: ^14.3.0
         version: 14.3.0
-      tinybench:
-        specifier: ^6.2.5
-        version: 6.2.5
       tsdown:
         specifier: ^0.23.1
         version: 0.23.1(@arethetypeswrong/core@0.18.5)(publint@0.3.25)(typescript@7.0.2)
@@ -56,6 +44,21 @@ importers:
       vitest:
         specifier: ^5.0.5
         version: 5.0.5(@vitest/coverage-v8@5.0.5)(vite@8.3.5(yaml@2.9.1))
+
+  packages/promisepilot:
+    devDependencies:
+      p-limit:
+        specifier: ^7.3.3
+        version: 7.3.3
+      p-queue:
+        specifier: ^10.0.0
+        version: 10.0.0
+      p-retry:
+        specifier: ^9.0.0
+        version: 9.0.0
+      tinybench:
+        specifier: ^6.2.5
+        version: 6.2.5
 
 packages:
 

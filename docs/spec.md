@@ -288,7 +288,11 @@ repository-wide docs and tooling stay at the root:
 /                          # private workspace root: dev tooling, docs, CI, changesets
 ├─ docs/                   # spec.md, adr/, design/
 ├─ GLOSSARY.md, README.md  # README.md is the core's README, copied into the package at pack time
-├─ scripts/release.mjs     # publishes every unpublished package (ADR 29)
+├─ tsconfig.base.json      # extended by every package's tsconfig.json
+├─ vitest.config.ts        # test.projects: ['packages/*']; coverage config lives in each package
+├─ scripts/
+│  ├─ coverage-badge.mjs   # README badge from the core's coverage/coverage-summary.json
+│  └─ release.mjs          # publishes every unpublished package (ADR 29)
 └─ packages/
    ├─ promisepilot/        # the core (below)
    ├─ redis/               # @promisepilot/redis: redisStore (stage 3)
@@ -343,7 +347,7 @@ packages/promisepilot/
 │  ├─ testing/
 │  │  └─ manual-clock.ts
 │  └─ index.ts
-├─ test/, bench/, scripts/smoke.mjs
+├─ test/, bench/, scripts/smoke.mjs, tsdown.config.ts, vitest.config.ts, tsconfig.json, CHANGELOG.md
 └─ package.json            # exports: ".", "./retry", "./limiter", "./timing", "./breaker", "./batch", "./hedge",
                            #          "./observe", "./fetch", "./distributed", "./testing"
 ```

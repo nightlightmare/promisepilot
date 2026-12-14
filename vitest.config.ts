@@ -1,13 +1,9 @@
 import { defineConfig } from 'vitest/config'
 
+// One Vitest project per workspace package; each package keeps its own config (and coverage
+// thresholds) in packages/<name>/vitest.config.ts. CI runs `pnpm -r coverage` per package.
 export default defineConfig({
   test: {
-    include: ['test/**/*.test.ts'],
-    coverage: {
-      provider: 'v8',
-      include: ['src/**/*.ts'],
-      reporter: ['text', 'lcov', 'json-summary'],
-      thresholds: { lines: 90, branches: 90, functions: 90, statements: 90 },
-    },
+    projects: ['packages/*'],
   },
 })

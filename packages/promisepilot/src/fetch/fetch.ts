@@ -225,8 +225,9 @@ export function createFetch(opts: FetchOptions = {}): Fetch {
         j.callers.delete(caller)
         reject(toAbortError(signal!))
         // The shared call aborts when its last caller has.
+        // A join with callers is always the one in `joins`.
         if (!j.callers.size) {
-          if (joins.get(k) == j) joins.delete(k)
+          joins.delete(k)
           j.controller.abort(signal!.reason)
         }
       })

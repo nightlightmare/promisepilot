@@ -39,3 +39,24 @@ Users combine two objects for "N per second across the cluster, M at once per pr
 callers cost one store request per key per process per wake-up, not one per caller. A start
 recorded for an aborted head with no successor is counted although nothing ran; this errs on the
 side of the remote quota.
+
+## Implementation notes
+
+Details settled when `promisepilot/distributed` was implemented (no change to the decisions above):
+
+- **Started tasks.** Once `fn` has been called, `run` settles with `fn`'s result; a later abort is
+  left to `fn` and its signal (the caller's). The limiter limits starts only and has nothing to
+  free when a task ends, so there is no reason to reject ahead of `fn`.
+- **Listeners.** Each waiting caller has its own `abort` listener (removed when it leaves the
+  queue), not one shared listener per signal as in `createLimiter`. Shared listeners would cost
+  bytes the 0.7 kB budget does not have. The price: Node's `addEventListener` scans a signal's
+  listeners, so thousands of callers waiting at once on one signal cost O(n²); normal use (a
+  signal per request, a few waiters per key) is unaffected.
+- **`memoryRateStore` cleanup.** Expired keys are dropped by a full sweep on `take`, at most once
+  per `interval` of that call, so the cost per `take` stays constant on average and no timer runs.
+  A sweep from the front of an insertion-ordered map was tried first and turned quadratic, as
+  deleted map slots are skipped on every iteration until the map rehashes.
+- **`Runner`** is declared in `promisepilot/distributed` (structural, the same shape as in
+  ADR 32); a shared declaration can replace it without changing the type.
+- **Sizes** (min+gzip): `createDistributedLimiter` 0.69 kB, `memoryRateStore` 0.24 kB, whole
+  subpath 0.87 kB, within the ADR 30 budgets.

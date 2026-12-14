@@ -865,7 +865,8 @@ main example (ADR 32).
 
 #### Distributed rate limit (`promisepilot/distributed`, `@promisepilot/redis`)
 
-API in §4 (ADR 33, ADR 34).
+API in §4 (ADR 33, ADR 34). **`promisepilot/distributed` is implemented**; `@promisepilot/redis`
+is a separate slice.
 
 - `RateStore.take(key, { limit, interval })` atomically records a start and resolves `0`, or
   records nothing and resolves the ms to wait. The limit is the sliding window of the local
@@ -876,13 +877,17 @@ API in §4 (ADR 33, ADR 34).
   the returned ms; no timer while nobody waits; an aborted waiter leaves at once; a start recorded
   for an aborted head goes to the next waiter. Store errors reject the caller unless `failOpen`.
   Options are validated at creation (`limit` integer ≥ 1, `interval` finite > 0; `RangeError`).
-- `memoryRateStore({ clock })` is the in-memory reference implementation.
+  Once `fn` is called, an abort is left to `fn` and its signal (the run settles with `fn`'s
+  result); each waiting caller has its own `abort` listener, removed when it leaves the queue.
+- `memoryRateStore({ clock })` is the in-memory reference implementation. Keys whose last start
+  expired are dropped by a sweep on `take`, at most once per `interval` (no timer). The shared
+  contract suite is `rateStoreContract` in `packages/promisepilot/test/helpers`.
 - `@promisepilot/redis`: `redisStore(client)` for ioredis/iovalkey, node-redis v4/v5 and
   `@upstash/redis` (detected by shape; no runtime dependencies). One sorted set per key, a Lua
   sliding-window log on server `TIME`, `EVALSHA` with a precomputed SHA-1 and `EVAL` on
   `NOSCRIPT`. Redis ≥ 7, Valkey ≥ 7.2, Upstash. No `@promisepilot/upstash` package.
 - Budgets: `createDistributedLimiter` ≤ 0.7 kB; `memoryRateStore` ≤ 0.35 kB; `./distributed`
-  whole ≤ 0.9 kB; `redisStore` ≤ 0.8 kB.
+  whole ≤ 0.9 kB; `redisStore` ≤ 0.8 kB. Measured: 0.69 kB, 0.24 kB and 0.87 kB.
 
 #### OpenTelemetry (`@promisepilot/otel`)
 

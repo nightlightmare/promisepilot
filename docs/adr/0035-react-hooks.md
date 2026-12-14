@@ -13,7 +13,8 @@ unmount into a rejection each call site must catch, or an unhandled rejection.
 
 ## Decision
 
-- The hooks are `useDebouncedAsync(fn, wait, { leading, trailing, maxWait })` and
+- The hooks are `useDebouncedAsync(fn, wait, { leading, trailing, maxWait, clock })` (`clock` is
+  passed to `debounceAsync`, for tests) and
   `useLatestAsync(fn)`.
 - They return state plus actions: `{ status, data, error, run, cancel }` (and `flush` for the
   debounced one), with `status` `'idle' | 'pending' | 'success' | 'error'`. `run(...args)` returns

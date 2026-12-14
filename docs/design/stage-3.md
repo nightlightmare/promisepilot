@@ -462,7 +462,8 @@ Decisions that are hard to reverse or surprising also have an ADR (28–35).
   - `onEvent?: Observer` emits `source: 'fetch'` events with the HTTP attributes of Q22 (no full
     URL: query strings carry secrets). `name` sets `promisepilot.name`.
 - Why: a structural `Runner` accepts every limiter kind without type sniffing; per-host limits are
-  the common case.
+  the common case. The type lives in `src/core/runner.ts` and is exported from `./fetch` and
+  `./distributed`.
 
 ### Q42. How does dedupe work?
 
@@ -670,13 +671,15 @@ Decisions that are hard to reverse or surprising also have an ADR (28–35).
   ```ts
   type AsyncState<T> = { status: 'idle' | 'pending' | 'success' | 'error'; data: T | undefined; error: unknown };
   function useDebouncedAsync<A extends unknown[], T>(fn: (...args: [...A, AbortSignal]) => Promise<T>,
-    wait: number, opts?: { leading?: boolean; trailing?: boolean; maxWait?: number }):
+    wait: number, opts?: { leading?: boolean; trailing?: boolean; maxWait?: number; clock?: Clock }):
     AsyncState<T> & { run(...args: A): void; cancel(): void; flush(): void };
   function useLatestAsync<A extends unknown[], T>(fn: (...args: [...A, AbortSignal]) => Promise<T>):
     AsyncState<T> & { run(...args: A): void; cancel(): void };
   ```
 
-  Both accept functions without a signal parameter (the overloads of ADR 12).
+  Both accept functions without a signal parameter (the overloads of ADR 12). `clock` is passed
+  to `debounceAsync`, so tests drive the debounce with the manual clock as everywhere else
+  (`latest` has no timers and needs none).
 - Why: with (a), the common `search(q).then(setItems)` rejects with `AbortError` on every
   supersede and on unmount, which is an unhandled rejection unless every caller catches; (b) keeps
   stale results out of state by construction.

@@ -886,7 +886,7 @@ API in §4 (ADR 33, ADR 34).
 
 #### React hooks (`@promisepilot/react`)
 
-- `useDebouncedAsync(fn, wait, { leading, trailing, maxWait })` and `useLatestAsync(fn)` (not
+- `useDebouncedAsync(fn, wait, { leading, trailing, maxWait, clock })` and `useLatestAsync(fn)` (not
   `useLatest`, which names a common ref hook) return `{ status, data, error, run, cancel }` (plus
   `flush` for the debounced one). `run` returns nothing (ADR 35).
 - `run` sets `pending` at once; success sets `data` and clears `error`; failure sets `error` and

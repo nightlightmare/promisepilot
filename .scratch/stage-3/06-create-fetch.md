@@ -57,5 +57,5 @@ ADR 32).
 
 ## Dependencies
 
-Depends on 04 (event emission). Uses only the `Runner` type from 05, which this slice defines
-itself if 05 has not landed (the two must export the same structural type).
+Depends on 04 (event emission). The `Runner` type lives in `src/core/runner.ts`; whichever of 05
+and 06 lands first adds it, and both subpaths export it.

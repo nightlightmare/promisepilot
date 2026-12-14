@@ -9,7 +9,7 @@ Stage 3 (`docs/spec.md` §8 and §10 "React hooks", `docs/design/stage-3.md` Q64
   `publishConfig: { access: "public", provenance: true }`, peers `react: ">=18"` and
   `promisepilot: ">=0.1.0 <1"`, no runtime dependencies; own README, CHANGELOG, LICENSE copy,
   `size-limit`.
-- `useDebouncedAsync(fn, wait, { leading, trailing, maxWait })` on `debounceAsync`, returning
+- `useDebouncedAsync(fn, wait, { leading, trailing, maxWait, clock })` on `debounceAsync`, returning
   `{ status, data, error, run, cancel, flush }`; `useLatestAsync(fn)` on `latest`, returning
   `{ status, data, error, run, cancel }`. Both with the three overloads of ADR 12 (no
   parameters, signal last, fixed parameters without a signal).
@@ -21,9 +21,8 @@ Stage 3 (`docs/spec.md` §8 and §10 "React hooks", `docs/design/stage-3.md` Q64
 
 ## Acceptance criteria
 
-- [ ] Tests with Testing Library and happy-dom on the manual clock (passed through options for
-      tests only via the core's `clock` option, or `vi` timers if the hooks do not expose
-      `clock`): debounce bursts, leading/trailing/maxWait, `flush`, supersede in `useLatestAsync`,
+- [ ] Tests with Testing Library and happy-dom on the manual clock (the `clock` option): debounce
+      bursts, leading/trailing/maxWait, `flush`, supersede in `useLatestAsync`,
       stale results never rendered, errors kept with last data, `cancel`, option changes,
       unmount aborts the running invocation's signal, StrictMode double mount, no
       unhandled rejections, stable identities across renders.

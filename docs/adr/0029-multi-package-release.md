@@ -46,3 +46,21 @@ No npm token is ever stored. Each new scoped package needs one manual step from 
 `pnpm pack` and `npm publish` run once per unpublished package, so a release of the core alone
 touches nothing else. When the core reaches 1.0, every integration's peer range must be widened in
 the same release.
+
+## Amendment: implementation details (stage 3, release script)
+
+- **Legacy core tags.** The core's `0.1.0` is released as `v0.1.0`. To keep it untouched and not
+  create a second release `promisepilot@0.1.0`, the script counts a GitHub release `v<version>`
+  of the core as released. Other packages only use `<name>@<version>`.
+- **"Published" means `npm view <name>@<version> version` prints that version.** A failing command
+  (404, network) or empty output counts as unpublished; a mistaken publish attempt is refused by
+  npm because versions are immutable, so the check errs on the safe side.
+- **One script, two modes.** `--dry-run` runs only the read-only checks and prints the plan;
+  with `$GITHUB_OUTPUT` set, both modes write `work=true|false`. The workflow runs the dry run
+  first and installs, builds and runs the real mode only when some package needs work. CI runs
+  the dry run and the script's unit tests (`pnpm test:scripts`, also part of the root `pnpm test`)
+  on every PR.
+- **Fail fast.** Packages are handled in dependency order and the run stops at the first failure,
+  so a dependent is never published before a core version it may need; a re-run continues from
+  there. A missing or empty `CHANGELOG.md` section fails the release step instead of creating a
+  release with empty notes.

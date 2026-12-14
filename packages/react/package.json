@@ -1,0 +1,79 @@
+{
+  "name": "@promisepilot/react",
+  "version": "0.0.0",
+  "description": "React hooks for promisepilot: useDebouncedAsync and useLatestAsync. Stale results never reach state; unmount aborts.",
+  "keywords": [
+    "abort",
+    "abortsignal",
+    "async",
+    "debounce",
+    "hooks",
+    "latest",
+    "promisepilot",
+    "react",
+    "react-hooks",
+    "switchmap"
+  ],
+  "homepage": "https://github.com/nightlightmare/promisepilot/tree/main/packages/react#readme",
+  "bugs": "https://github.com/nightlightmare/promisepilot/issues",
+  "license": "MIT",
+  "author": "nightlightmare",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nightlightmare/promisepilot.git",
+    "directory": "packages/react"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.cts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "coverage": "vitest run --coverage",
+    "smoke": "node scripts/smoke.mjs",
+    "size": "size-limit",
+    "check:publish": "node scripts/check-pack.mjs && publint && attw --pack . --profile node16",
+    "prepack": "cp ../../LICENSE ."
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "happy-dom": "^21.0.4",
+    "promisepilot": "workspace:*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "peerDependencies": {
+    "promisepilot": ">=0.1.0 <1",
+    "react": ">=18"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

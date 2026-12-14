@@ -497,8 +497,12 @@ anything else is `error`. A failed event also carries the original value as `err
 An observer is an `onEvent` function or `{ onEvent, around }`: `around(info, fn)` runs every attempt
 (call `fn` and return its result), so a tracing adapter can run it inside a span's context; an
 exception from `around` fails that attempt. Exceptions from `onEvent` are ignored: observation never
-changes a result. Observers add no abort listeners and no timers. For OpenTelemetry spans, use
-`@promisepilot/otel`.
+changes a result. Observers add no abort listeners and no timers.
+
+**OpenTelemetry.** [`@promisepilot/otel`](https://github.com/nightlightmare/promisepilot/tree/main/packages/otel#readme)
+turns these events into spans: `otelObserver()` is an observer with `around`, so every operation is
+a span, every attempt a child span (your HTTP client spans nest under it), and waits are span
+events.
 
 ## Timeouts that actually cancel
 

@@ -4,3 +4,6 @@ coverage/
 *.tgz
 .env
 .env.*
+# Copied from the repository root by `prepack` (ADR 28).
+packages/promisepilot/README.md
+packages/*/LICENSE

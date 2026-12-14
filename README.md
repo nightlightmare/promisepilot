@@ -906,6 +906,7 @@ expired are dropped by a sweep on `take`, at most once per `interval`; no timer 
 To write your own store, implement `take(key, { limit, interval }): Promise<number>`: atomically,
 when fewer than `limit` starts were recorded for `key` in the last `interval` ms, record one and
 resolve `0`; otherwise record nothing and resolve the ms until a start may happen.
+
 ### `promisepilot/fetch`
 
 Exports `createFetch`, the `Fetch`, `FetchOptions`, `RequestMeta`, `Runner`, `RetryOptions` and

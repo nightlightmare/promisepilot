@@ -2,6 +2,7 @@ import { defaultClock, type Clock } from '../core/clock'
 import { toAbortError } from '../core/errors'
 import { fail, int } from '../core/range'
 import { onAbort } from '../core/signals'
+import type { Runner } from '../core/runner'
 
 /** Sliding-window rate: at most `limit` starts in any `interval` ms. */
 export interface RateRule {
@@ -19,11 +20,6 @@ export interface RateStore {
    * and resolves the ms until a start may happen.
    */
   take(key: string, rule: RateRule): Promise<number>
-}
-
-/** Anything that runs a task with an optional signal: a `Limiter`, a breaker, `get(key)`. */
-export interface Runner {
-  run<T>(fn: (signal: AbortSignal) => Promise<T>, opts?: { signal?: AbortSignal }): Promise<T>
 }
 
 export interface DistributedLimiterOptions extends RateRule {

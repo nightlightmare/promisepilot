@@ -8,6 +8,7 @@ import {
   type RequestMeta,
   type Runner,
 } from '../src/fetch/index'
+import type { DistributedLimiter } from '../src/distributed/index'
 import * as root from '../src/index'
 import { createKeyedLimiter, createLimiter, type Limiter } from '../src/limiter/index'
 import type { PilotEvent } from '../src/observe/index'
@@ -753,6 +754,7 @@ describe('createFetch: entry point and types', () => {
     expectTypeOf<ReturnType<ReturnType<typeof createKeyedLimiter<string>>['get']>>().toExtend<
       FetchOptions['limiter']
     >()
+    expectTypeOf<ReturnType<DistributedLimiter['get']>>().toExtend<FetchOptions['limiter']>()
     expectTypeOf<(m: RequestMeta) => Runner | undefined>().toExtend<FetchOptions['limiter']>()
     expectTypeOf<{ key: (m: RequestMeta) => string }>().toExtend<FetchOptions['dedupe']>()
   })

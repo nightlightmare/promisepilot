@@ -1,13 +1,13 @@
 import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-import { AbortError, RetryError, TimeoutError } from '../src/core/errors'
+import { AbortError, RetryError } from '../src/core/errors'
 import { createFetch, type Fetch } from '../src/fetch/index'
 import { createLimiter } from '../src/limiter/index'
 import { createInstantClock, createTestClock, flush, settle } from './helpers/clock'
 
 type Step = number | 'net' | 'timeout'
 
-const STATUSES = [408, 425, 429, 500, 502, 503, 504]
+const STATUSES = new Set([408, 425, 429, 500, 502, 503, 504])
 
 /** A fake `fetch` following `steps`; `'timeout'` hangs until its signal aborts. */
 const scripted = (steps: Step[]) => {
@@ -38,7 +38,7 @@ const scripted = (steps: Step[]) => {
 const model = (steps: Step[], retries: number) => {
   for (let i = 0; ; i++) {
     const step = steps[i] ?? 200
-    if (i < retries && (typeof step != 'number' || STATUSES.includes(step))) continue
+    if (i < retries && (typeof step != 'number' || STATUSES.has(step))) continue
     return { attempts: i + 1, step }
   }
 }
@@ -81,20 +81,25 @@ describe('createFetch: properties', () => {
           const want = model(steps, n)
           expect(f.calls.length).toBe(want.attempts)
           expect(f.calls.length).toBeLessThanOrEqual(retries + 1)
-          if (method == 'POST') expect(f.calls).toHaveLength(1)
-          if (typeof want.step == 'number') {
-            expect(r.state).toBe('fulfilled')
-            expect((r.value as Response).status).toBe(want.step)
-            expect(f.replies.map((x) => x.cancelled)).toEqual(
-              f.replies.map((_, i) => i < f.replies.length - 1),
-            )
-          } else {
-            expect(r.state).toBe('rejected')
-            const error = n ? (r.error as RetryError).cause : r.error
-            if (n) expect(r.error).toBeInstanceOf(RetryError)
-            expect(error).toBeInstanceOf(want.step == 'net' ? TypeError : TimeoutError)
-            expect(f.replies.every((x) => x.cancelled)).toBe(true)
-          }
+          expect(method != 'POST' || f.calls.length == 1).toBe(true)
+          // The settlement, as one comparable value.
+          const got =
+            r.state == 'fulfilled'
+              ? { status: (r.value as Response).status }
+              : {
+                  retryError: r.error instanceof RetryError,
+                  error: ((r.error instanceof RetryError ? r.error.cause : r.error) as Error).name,
+                }
+          const ok = typeof want.step == 'number'
+          expect(got).toEqual(
+            ok
+              ? { status: want.step }
+              : { retryError: n > 0, error: want.step == 'net' ? 'TypeError' : 'TimeoutError' },
+          )
+          // Every body is cancelled, except the one the call resolved with.
+          expect(f.replies.map((x) => x.cancelled)).toEqual(
+            f.replies.map((_, i) => !ok || i < f.replies.length - 1),
+          )
           expect(clock.timers).toBe(0)
         },
       ),

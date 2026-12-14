@@ -392,7 +392,7 @@ const checkFetch = async (m) => {
   assert.deepEqual(texts, ['shared', 'shared'])
   const slow = m.createFetch({
     fetch: (_, init) =>
-      new Promise((_, reject) =>
+      new Promise((resolve, reject) =>
         init.signal.addEventListener('abort', () => reject(init.signal.reason)),
       ),
     timeout: 5,

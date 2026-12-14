@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Date: 2026-12-14
-- Amends: ADR 30 (the `./fetch` budget), ADR 32 (details)
+- Supersedes: the `./fetch` budgets of ADR 30 (`createFetch` 2.3 kB, whole 2.3 kB)
+- Amends: ADR 32 (details it left open)
 
 ## Context
 

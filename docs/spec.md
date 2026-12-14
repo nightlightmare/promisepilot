@@ -211,6 +211,7 @@ interface FetchOptions {
   retry?: false | (Omit<RetryOptions, 'signal'> & {
     methods?: string[];                // default GET, HEAD, OPTIONS, TRACE, PUT, DELETE
     statuses?: number[];               // default 408, 425, 429, 500, 502, 503, 504
+                                       // shouldRetry replaces the status/error rule, not methods
   });                                  // default { retries: 2 }
   timeout?: number;                    // ms per attempt, until the response headers
   limiter?: Runner | ((request: RequestMeta) => Runner | undefined); // taken by every attempt
@@ -831,7 +832,7 @@ drop-in replacement; primitives get no `onEvent` option (ADR 31).
   signal's reason or the operation's error, so `finish` is always last; `error.type` falls back to
   `_OTHER`; observed instances are `Proxy`-based drop-ins that bind delegated methods.
 
-#### Wrapped fetch (`promisepilot/fetch`)
+#### Wrapped fetch (`promisepilot/fetch`, implemented)
 
 API in §4. `createFetch(opts)` returns a function with `fetch`'s signature and becomes the README's
 main example (ADR 32).
@@ -862,7 +863,14 @@ main example (ADR 32).
   a caller's abort rejects that caller only; the shared call aborts when all its callers aborted;
   nothing is cached after settling.
 - `onEvent`: `source: 'fetch'` events with HTTP attributes; the full URL is never emitted.
-- Budget: `createFetch` ≤ 2.3 kB including `retry`; whole subpath ≤ 2.3 kB.
+- Budget: `createFetch` ≤ 3.15 kB including `retry` and the event model (3.12 kB at release); whole
+  subpath ≤ 3.2 kB (3.16 kB). The design estimate (2.3 kB) did not count the event model; ADR 37
+  records the measured limits and the details settled in implementation: a user `shouldRetry`
+  replaces the status and error rule but not the method rule; a call that is not retried rejects
+  with its attempt's own error (`RetryError` only when retries ran out); the caller's signal is
+  `init.signal`, else a `Request` input's; with dedupe the last caller gets the response itself
+  and the others clones, a joined caller's signal does not abort its body after the call resolved,
+  and joined callers add no events.
 
 #### Distributed rate limit (`promisepilot/distributed`, `@promisepilot/redis`)
 

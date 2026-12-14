@@ -71,7 +71,7 @@ const setup = (script: Parameters<typeof fake>, opts: Partial<FetchOptions> = {}
   return { clock, ...f, wrapped }
 }
 
-const URL_ = 'https://api.example.com/users?token=secret'
+const HREF = 'https://api.example.com/users?token=secret'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -81,9 +81,9 @@ describe('createFetch: pass-through', () => {
   it('passes input and init through, replacing only the signal', async () => {
     const { wrapped, calls } = setup([200])
     const init = { method: 'GET', headers: { a: '1' }, dispatcher: { x: 1 }, cache: 'no-store' }
-    const res = await wrapped(URL_, init as RequestInit)
+    const res = await wrapped(HREF, init as RequestInit)
     expect(res.status).toBe(200)
-    expect(calls[0]!.input).toBe(URL_)
+    expect(calls[0]!.input).toBe(HREF)
     const { signal, ...rest } = calls[0]!.init
     expect(rest).toEqual(init)
     expect(signal).toBeInstanceOf(AbortSignal)
@@ -94,9 +94,9 @@ describe('createFetch: pass-through', () => {
     const b = fake(201)
     const wrapped = createFetch()
     vi.stubGlobal('fetch', a.fetch)
-    expect((await wrapped(new URL(URL_))).status).toBe(200)
+    expect((await wrapped(new URL(HREF))).status).toBe(200)
     vi.stubGlobal('fetch', b.fetch)
-    expect((await wrapped(URL_)).status).toBe(201)
+    expect((await wrapped(HREF)).status).toBe(201)
     expect(a.calls[0]!.input).toBeInstanceOf(URL)
   })
 
@@ -112,7 +112,7 @@ describe('createFetch: pass-through', () => {
     const { wrapped, calls, clock } = setup([503, 200], {
       retry: { ...fixed, methods: ['POST'] },
     })
-    const req = new Request(URL_, { method: 'POST', body: 'payload' })
+    const req = new Request(HREF, { method: 'POST', body: 'payload' })
     const p = settle(wrapped(req))
     await clock.runAll()
     expect(p.state).toBe('fulfilled')
@@ -126,7 +126,7 @@ describe('createFetch: pass-through', () => {
   it("honours a Request input's own signal", async () => {
     const { wrapped, calls } = setup(['hang'])
     const c = new AbortController()
-    const p = settle(wrapped(new Request(URL_, { signal: c.signal })))
+    const p = settle(wrapped(new Request(HREF, { signal: c.signal })))
     await flush()
     c.abort()
     await flush()
@@ -138,7 +138,7 @@ describe('createFetch: pass-through', () => {
 describe('createFetch: what is retried', () => {
   it.each([408, 425, 429, 500, 502, 503, 504])('retries GET on %i', async (status) => {
     const { wrapped, calls, replies, clock } = setup([status, 200])
-    const p = settle(wrapped(URL_))
+    const p = settle(wrapped(HREF))
     await clock.advance(99)
     expect(calls).toHaveLength(1)
     expect(replies[0]!.state.cancelled).toBe(true)
@@ -149,7 +149,7 @@ describe('createFetch: what is retried', () => {
 
   it.each([200, 204, 301, 400, 401, 404, 501])('resolves on %i without retrying', async (s) => {
     const f = fake(s == 204 ? new Response(null, { status: 204 }) : s)
-    const res = await createFetch({ fetch: f.fetch })(URL_)
+    const res = await createFetch({ fetch: f.fetch })(HREF)
     expect(res.status).toBe(s)
     expect(f.calls).toHaveLength(1)
   })
@@ -158,7 +158,7 @@ describe('createFetch: what is retried', () => {
     'retries the idempotent method %s',
     async (method) => {
       const { wrapped, calls, clock } = setup([503, 200])
-      const p = settle(wrapped(URL_, { method }))
+      const p = settle(wrapped(HREF, { method }))
       await clock.runAll()
       expect(calls).toHaveLength(2)
       expect((p.value as Response).status).toBe(200)
@@ -167,12 +167,12 @@ describe('createFetch: what is retried', () => {
 
   it.each(['POST', 'PATCH'])('sends %s once, whatever happens', async (method) => {
     const { wrapped, calls, replies, clock } = setup([503, 200])
-    const res = await wrapped(URL_, { method })
+    const res = await wrapped(HREF, { method })
     expect(res.status).toBe(503)
     expect(calls).toHaveLength(1)
     expect(replies[0]!.state.cancelled).toBe(false)
     const net = setup(['net'])
-    const p = settle(net.wrapped(URL_, { method }))
+    const p = settle(net.wrapped(HREF, { method }))
     await net.clock.runAll()
     expect(p.error).toBeInstanceOf(TypeError)
     expect(clock.timers).toBe(0)
@@ -182,17 +182,17 @@ describe('createFetch: what is retried', () => {
     const { wrapped, calls, clock } = setup([404, 503, 200], {
       retry: { ...fixed, methods: ['POST'], statuses: [404] },
     })
-    const p = settle(wrapped(URL_, { method: 'POST' }))
+    const p = settle(wrapped(HREF, { method: 'POST' }))
     await clock.runAll()
     expect(calls).toHaveLength(2)
     expect((p.value as Response).status).toBe(503)
     const get = setup([503], { retry: { ...fixed, methods: ['POST'] } })
-    expect((await get.wrapped(URL_)).status).toBe(503)
+    expect((await get.wrapped(HREF)).status).toBe(503)
   })
 
   it('retries network errors and rejects with RetryError when they run out', async () => {
     const { wrapped, calls, clock } = setup(['net', 'net', 'net'])
-    const p = settle(wrapped(URL_))
+    const p = settle(wrapped(HREF))
     await clock.runAll()
     expect(calls).toHaveLength(3)
     expect(p.error).toBeInstanceOf(RetryError)
@@ -211,13 +211,13 @@ describe('createFetch: what is retried', () => {
         throw boom
       },
     })
-    await expect(wrapped(URL_)).rejects.toBe(boom)
+    await expect(wrapped(HREF)).rejects.toBe(boom)
     expect(n).toBe(1)
   })
 
   it('resolves with the last response when retries run out on a status', async () => {
     const { wrapped, calls, replies, clock } = setup([500, 503, 429])
-    const p = settle(wrapped(URL_))
+    const p = settle(wrapped(HREF))
     await clock.runAll()
     expect(calls).toHaveLength(3)
     expect(p.value).toBe(replies[2])
@@ -227,7 +227,7 @@ describe('createFetch: what is retried', () => {
 
   it('rejects with RetryError when the last attempt fails with an error after a status', async () => {
     const { wrapped, replies, clock } = setup([503, 'net'], { retry: { ...fixed, retries: 1 } })
-    const p = settle(wrapped(URL_))
+    const p = settle(wrapped(HREF))
     await clock.runAll()
     expect(p.error).toBeInstanceOf(RetryError)
     expect(replies[0]!.state.cancelled).toBe(true)
@@ -236,7 +236,7 @@ describe('createFetch: what is retried', () => {
   it('defaults to 2 retries with backoff', async () => {
     const clock = createTestClock()
     const f = fake(503, 503, 503, 503)
-    const p = settle(createFetch({ fetch: f.fetch, clock })(URL_))
+    const p = settle(createFetch({ fetch: f.fetch, clock })(HREF))
     await clock.runAll()
     expect(f.calls).toHaveLength(3)
     expect((p.value as Response).status).toBe(503)
@@ -245,7 +245,7 @@ describe('createFetch: what is retried', () => {
   it('honours Retry-After in seconds', async () => {
     const r = reply(503, { 'retry-after': '3' })
     const { wrapped, calls, clock } = setup([r, 200])
-    const p = settle(wrapped(URL_))
+    const p = settle(wrapped(HREF))
     await clock.advance(2999)
     expect(calls).toHaveLength(1)
     expect(r.state.cancelled).toBe(true)
@@ -258,7 +258,7 @@ describe('createFetch: what is retried', () => {
     const start = Date.UTC(2026, 11, 14, 12)
     const clock = createTestClock(start)
     const f = fake(reply(429, { 'retry-after': new Date(start + 5000).toUTCString() }), 200)
-    const p = settle(createFetch({ fetch: f.fetch, clock })(URL_))
+    const p = settle(createFetch({ fetch: f.fetch, clock })(HREF))
     await clock.advance(4999)
     expect(f.calls).toHaveLength(1)
     await clock.advance(1)
@@ -268,22 +268,22 @@ describe('createFetch: what is retried', () => {
 
   it('makes one attempt with retry: false', async () => {
     const { wrapped, calls } = setup([503, 200], { retry: false })
-    expect((await wrapped(URL_)).status).toBe(503)
+    expect((await wrapped(HREF)).status).toBe(503)
     expect(calls).toHaveLength(1)
     const net = setup(['net'], { retry: false })
-    await expect(net.wrapped(URL_)).rejects.toThrow(TypeError)
+    await expect(net.wrapped(HREF)).rejects.toThrow(TypeError)
   })
 
   it('lets a custom shouldRetry decide on every response that is not ok and every error', async () => {
     const seen: unknown[] = []
-    const shouldRetry = vi.fn((e: unknown) => {
+    const shouldRetry = vi.fn<(e: unknown) => boolean>((e) => {
       seen.push(e)
       return (e as Response).status == 404
     })
     const { wrapped, calls, replies, clock } = setup([404, 418, 200], {
       retry: { ...fixed, shouldRetry },
     })
-    const p = settle(wrapped(URL_))
+    const p = settle(wrapped(HREF))
     await clock.runAll()
     expect(calls).toHaveLength(2)
     expect(p.value).toBe(replies[1])
@@ -291,16 +291,16 @@ describe('createFetch: what is retried', () => {
     expect(replies.map((r) => r.state.cancelled)).toEqual([true, false])
     // An ok response never reaches it, and a POST is still sent once.
     const ok = setup([200], { retry: { shouldRetry } })
-    await ok.wrapped(URL_)
+    await ok.wrapped(HREF)
     const post = setup([404, 200], { retry: { ...fixed, shouldRetry } })
-    expect((await post.wrapped(URL_, { method: 'POST' })).status).toBe(404)
+    expect((await post.wrapped(HREF, { method: 'POST' })).status).toBe(404)
     expect(shouldRetry).toHaveBeenCalledTimes(2)
   })
 
   it('sends a stream body once', async () => {
     const { wrapped, calls } = setup([503, 200], { retry: { ...fixed, methods: ['PUT', 'POST'] } })
     const body = new ReadableStream()
-    const res = await wrapped(URL_, { method: 'PUT', body, duplex: 'half' } as RequestInit)
+    const res = await wrapped(HREF, { method: 'PUT', body, duplex: 'half' } as RequestInit)
     expect(res.status).toBe(503)
     expect(calls).toHaveLength(1)
     expect(calls[0]!.init.body).toBe(body)
@@ -308,18 +308,18 @@ describe('createFetch: what is retried', () => {
 
   it('sends a re-readable body again', async () => {
     const { wrapped, calls, clock } = setup([503, 200])
-    const p = settle(wrapped(URL_, { method: 'PUT', body: 'x' }))
+    const p = settle(wrapped(HREF, { method: 'PUT', body: 'x' }))
     await clock.runAll()
     expect(p.state).toBe('fulfilled')
     expect(calls.map((c) => c.init.body)).toEqual(['x', 'x'])
   })
 
   it('calls the onRetry option and cancels the body after it', async () => {
-    const onRetry = vi.fn((e: unknown) => {
+    const onRetry = vi.fn<(e: unknown) => void>((e) => {
       expect((e as Reply).state.cancelled).toBe(false)
     })
     const { wrapped, clock } = setup([503, 200], { retry: { ...fixed, onRetry } })
-    const p = settle(wrapped(URL_))
+    const p = settle(wrapped(HREF))
     await clock.runAll()
     expect(onRetry).toHaveBeenCalledOnce()
     expect(p.state).toBe('fulfilled')
@@ -329,7 +329,7 @@ describe('createFetch: what is retried', () => {
     const r = reply(503)
     r.body!.getReader()
     const { wrapped, clock } = setup([r, 200])
-    const p = settle(wrapped(URL_))
+    const p = settle(wrapped(HREF))
     await clock.runAll()
     await flush()
     expect(p.state).toBe('fulfilled')
@@ -339,7 +339,7 @@ describe('createFetch: what is retried', () => {
 describe('createFetch: time limits', () => {
   it('limits every attempt with timeout, until the headers', async () => {
     const { wrapped, calls, clock } = setup(['hang', 'hang', 'hang'], { timeout: 1000 })
-    const p = settle(wrapped(URL_))
+    const p = settle(wrapped(HREF))
     await clock.advance(999)
     expect(calls).toHaveLength(1)
     await clock.advance(1)
@@ -352,14 +352,14 @@ describe('createFetch: time limits', () => {
 
   it('rejects a single attempt with TimeoutError', async () => {
     const { wrapped, clock } = setup(['hang'], { timeout: 50 })
-    const p = settle(wrapped(URL_, { method: 'POST' }))
+    const p = settle(wrapped(HREF, { method: 'POST' }))
     await clock.advance(50)
     expect(p.error).toBeInstanceOf(TimeoutError)
   })
 
   it('does not cover the body, and clears its timer at the headers', async () => {
     const { wrapped, calls, clock } = setup([200], { timeout: 50 })
-    await wrapped(URL_)
+    await wrapped(HREF)
     expect(clock.timers).toBe(0)
     await clock.advance(100)
     expect(calls[0]!.signal.aborted).toBe(false)
@@ -369,7 +369,7 @@ describe('createFetch: time limits', () => {
     const { wrapped, calls, replies, clock } = setup([503, 'hang'], {
       retry: { ...fixed, totalTimeout: 150 },
     })
-    const p = settle(wrapped(URL_))
+    const p = settle(wrapped(HREF))
     await clock.advance(150)
     expect(p.error).toBeInstanceOf(TimeoutError)
     expect(calls[1]!.signal.aborted).toBe(true)
@@ -381,7 +381,7 @@ describe('createFetch: time limits', () => {
 describe('createFetch: caller signal', () => {
   it('rejects at once with an aborted signal', async () => {
     const { wrapped, calls } = setup([200])
-    await expect(wrapped(URL_, { signal: AbortSignal.abort('r') })).rejects.toBeInstanceOf(
+    await expect(wrapped(HREF, { signal: AbortSignal.abort('r') })).rejects.toBeInstanceOf(
       AbortError,
     )
     expect(calls).toHaveLength(0)
@@ -390,7 +390,7 @@ describe('createFetch: caller signal', () => {
   it('aborts a running attempt', async () => {
     const { wrapped, calls, clock } = setup(['hang'])
     const c = new AbortController()
-    const p = settle(wrapped(URL_, { signal: c.signal }))
+    const p = settle(wrapped(HREF, { signal: c.signal }))
     await flush()
     c.abort('stop')
     await flush()
@@ -403,7 +403,7 @@ describe('createFetch: caller signal', () => {
   it('aborts the backoff pause and cancels the discarded body', async () => {
     const { wrapped, calls, replies, clock } = setup([503, 200])
     const c = new AbortController()
-    const p = settle(wrapped(URL_, { signal: c.signal }))
+    const p = settle(wrapped(HREF, { signal: c.signal }))
     await clock.advance(50)
     c.abort()
     await flush()
@@ -419,7 +419,7 @@ describe('createFetch: caller signal', () => {
       retry: { ...fixed, shouldRetry: () => decide.promise },
     })
     const c = new AbortController()
-    const p = settle(wrapped(URL_, { signal: c.signal }))
+    const p = settle(wrapped(HREF, { signal: c.signal }))
     await flush()
     c.abort()
     await flush()
@@ -431,7 +431,7 @@ describe('createFetch: caller signal', () => {
   it('still aborts the body after the call resolved; nothing of ours does', async () => {
     const { wrapped, calls, clock } = setup(['hang'], { timeout: 100 })
     const c = new AbortController()
-    const p = settle(wrapped(URL_, { signal: c.signal }))
+    const p = settle(wrapped(HREF, { signal: c.signal }))
     await flush()
     calls[0]!.d.resolve(new Response('body'))
     await flush()
@@ -445,9 +445,9 @@ describe('createFetch: caller signal', () => {
   it('aborts a call waiting in the limiter queue', async () => {
     const limiter = createLimiter({ concurrency: 1 })
     const { wrapped, calls } = setup(['hang', 200], { limiter })
-    const first = settle(wrapped(URL_))
+    const first = settle(wrapped(HREF))
     const c = new AbortController()
-    const second = settle(wrapped(URL_, { signal: c.signal }))
+    const second = settle(wrapped(HREF, { signal: c.signal }))
     await flush()
     c.abort()
     await flush()
@@ -465,8 +465,8 @@ describe('createFetch: limiter', () => {
     const limiter = createLimiter({ concurrency: 1 })
     const run = vi.spyOn(limiter, 'run')
     const { wrapped, calls, clock } = setup([503, 'hang', 200], { limiter })
-    const a = settle(wrapped(URL_))
-    const b = settle(wrapped(URL_))
+    const a = settle(wrapped(HREF))
+    const b = settle(wrapped(HREF))
     await flush()
     // a's first attempt failed; b runs during a's pause.
     expect(calls).toHaveLength(2)
@@ -491,13 +491,13 @@ describe('createFetch: limiter', () => {
       return meta.url.host == 'free.example.com' ? undefined : keyed.get(meta.url.host)
     }
     const { wrapped, calls } = setup(['hang', 'hang', 200], { limiter })
-    void wrapped(URL_, { method: 'put', headers: { x: '1' } }).catch(() => {})
+    void wrapped(HREF, { method: 'put', headers: { x: '1' } }).catch(() => {})
     void wrapped('https://api.example.com/b').catch(() => {})
     void wrapped('https://free.example.com/c')
     await flush()
     expect(calls).toHaveLength(2)
     expect(metas[0]!.method).toBe('PUT')
-    expect(metas[0]!.url.href).toBe(URL_)
+    expect(metas[0]!.url.href).toBe(HREF)
     expect(metas[0]!.headers.get('x')).toBe('1')
     calls[0]!.d.resolve(new Response())
     await flush()
@@ -508,7 +508,7 @@ describe('createFetch: limiter', () => {
 describe('createFetch: dedupe', () => {
   it('joins concurrent identical GETs; every caller gets its own response', async () => {
     const { wrapped, calls } = setup(['hang'], { dedupe: true })
-    const ps = [wrapped(URL_), wrapped(URL_), wrapped(URL_, { method: 'get' })]
+    const ps = [wrapped(HREF), wrapped(HREF), wrapped(HREF, { method: 'get' })]
     await flush()
     expect(calls).toHaveLength(1)
     calls[0]!.d.resolve(new Response('shared'))
@@ -519,8 +519,8 @@ describe('createFetch: dedupe', () => {
 
   it('caches nothing after the call settled', async () => {
     const { wrapped, calls } = setup([200, 200], { dedupe: true })
-    await wrapped(URL_)
-    await wrapped(URL_)
+    await wrapped(HREF)
+    await wrapped(HREF)
     expect(calls).toHaveLength(2)
   })
 
@@ -530,12 +530,12 @@ describe('createFetch: dedupe', () => {
       retry: false,
     })
     const ps = [
-      wrapped(URL_, { headers: { authorization: 'a' } }),
-      wrapped(URL_, { headers: { authorization: 'b' } }),
-      wrapped(URL_, { method: 'HEAD' }),
-      wrapped(URL_, { method: 'PUT' }),
-      wrapped(URL_ + '&x'),
-      wrapped(new Request(URL_, { method: 'POST', body: 'x' })),
+      wrapped(HREF, { headers: { authorization: 'a' } }),
+      wrapped(HREF, { headers: { authorization: 'b' } }),
+      wrapped(HREF, { method: 'HEAD' }),
+      wrapped(HREF, { method: 'PUT' }),
+      wrapped(HREF + '&x'),
+      wrapped(new Request(HREF, { method: 'POST', body: 'x' })),
     ]
     await flush()
     expect(calls).toHaveLength(6)
@@ -545,15 +545,15 @@ describe('createFetch: dedupe', () => {
 
   it('joins by a custom key, with sorted headers by default', async () => {
     const { wrapped, calls } = setup(['hang'], { dedupe: { key: (r) => r.url.pathname } })
-    const a = wrapped(URL_, { headers: { a: '1' } })
+    const a = wrapped(HREF, { headers: { a: '1' } })
     const b = wrapped('https://other.example.com/users')
     await flush()
     expect(calls).toHaveLength(1)
     calls[0]!.d.resolve(new Response('x'))
     expect((await a).status).toBe((await b).status)
     const sorted = setup(['hang'], { dedupe: true })
-    const c = sorted.wrapped(URL_, { headers: { a: '1', b: '2' } })
-    const d = sorted.wrapped(URL_, { headers: { B: '2', a: '1' } })
+    const c = sorted.wrapped(HREF, { headers: { a: '1', b: '2' } })
+    const d = sorted.wrapped(HREF, { headers: { B: '2', a: '1' } })
     await flush()
     expect(sorted.calls).toHaveLength(1)
     sorted.calls[0]!.d.resolve(new Response())
@@ -562,7 +562,7 @@ describe('createFetch: dedupe', () => {
 
   it('rejects every caller with the shared error', async () => {
     const { wrapped, calls } = setup(['hang'], { dedupe: true, retry: false })
-    const ps = [settle(wrapped(URL_)), settle(wrapped(URL_))]
+    const ps = [settle(wrapped(HREF)), settle(wrapped(HREF))]
     await flush()
     calls[0]!.d.reject(new TypeError('fetch failed'))
     await flush()
@@ -573,8 +573,8 @@ describe('createFetch: dedupe', () => {
     const { wrapped, calls } = setup(['hang', 200], { dedupe: true })
     const ca = new AbortController()
     const cb = new AbortController()
-    const a = settle(wrapped(URL_, { signal: ca.signal }))
-    const b = settle(wrapped(URL_, { signal: cb.signal }))
+    const a = settle(wrapped(HREF, { signal: ca.signal }))
+    const b = settle(wrapped(HREF, { signal: cb.signal }))
     await flush()
     ca.abort()
     await flush()
@@ -586,13 +586,13 @@ describe('createFetch: dedupe', () => {
     expect(b.error).toBeInstanceOf(AbortError)
     expect(calls[0]!.signal.aborted).toBe(true)
     // A new caller starts a new call instead of joining the aborted one.
-    expect((await wrapped(URL_)).status).toBe(200)
+    expect((await wrapped(HREF)).status).toBe(200)
     expect(calls).toHaveLength(2)
   })
 
   it('rejects at once with an aborted signal and starts nothing', async () => {
     const { wrapped, calls } = setup([200], { dedupe: true })
-    await expect(wrapped(URL_, { signal: AbortSignal.abort() })).rejects.toBeInstanceOf(AbortError)
+    await expect(wrapped(HREF, { signal: AbortSignal.abort() })).rejects.toBeInstanceOf(AbortError)
     expect(calls).toHaveLength(0)
   })
 
@@ -607,28 +607,29 @@ describe('createFetch: dedupe', () => {
         if (e.type == 'finish') c.abort()
       },
     })
-    const p = settle(wrapped(URL_, { signal: c.signal }))
+    const p = settle(wrapped(HREF, { signal: c.signal }))
     await flush()
     expect(p.error).toBeInstanceOf(AbortError)
     expect(r.state.cancelled).toBe(true)
   })
 })
 
-describe('createFetch: events', () => {
-  const run = async (script: Parameters<typeof fake>, opts: Partial<FetchOptions> = {}) => {
-    const events: PilotEvent[] = []
-    const { wrapped, clock, ...rest } = setup(script, {
-      onEvent: (e) => events.push(e),
-      name: 'api',
-      ...opts,
-    })
-    const p = settle(wrapped(URL_, { method: 'get' }))
-    await clock.runAll()
-    return { events, p, clock, ...rest }
-  }
+/** Runs a GET on the manual clock to the end, recording its events. */
+const runRecorded = async (script: Parameters<typeof fake>, opts: Partial<FetchOptions> = {}) => {
+  const events: PilotEvent[] = []
+  const { wrapped, clock, ...rest } = setup(script, {
+    onEvent: (e) => events.push(e),
+    name: 'api',
+    ...opts,
+  })
+  const p = settle(wrapped(HREF, { method: 'get' }))
+  await clock.runAll()
+  return { events, p, clock, ...rest }
+}
 
+describe('createFetch: events', () => {
   it('emits a fetch operation with HTTP attributes and never the full URL', async () => {
-    const { events } = await run([503, 200])
+    const { events } = await runRecorded([503, 200])
     expect(events.map((e) => e.type)).toEqual(['start', 'attempt', 'wait', 'attempt', 'finish'])
     expect(new Set(events.map((e) => e.id)).size).toBe(1)
     expect(events[0]!.attributes).toEqual({
@@ -690,8 +691,8 @@ describe('createFetch: events', () => {
       retry: false,
       onEvent: { onEvent: (e) => events.push(e), around },
     })
-    const a = settle(wrapped(URL_))
-    const b = settle(wrapped(URL_))
+    const a = settle(wrapped(HREF))
+    const b = settle(wrapped(HREF))
     await clock.advance(30)
     f.calls[0]!.d.resolve(new Response())
     await clock.advance(0)
@@ -713,7 +714,7 @@ describe('createFetch: events', () => {
   })
 
   it('ends an attempt cut by attemptTimeout at the retry', async () => {
-    const { events, p } = await run(['hang', 200], {
+    const { events, p } = await runRecorded(['hang', 200], {
       retry: { ...fixed, attemptTimeout: 10, retries: 1 },
     })
     expect(p.state).toBe('fulfilled')
@@ -725,15 +726,15 @@ describe('createFetch: events', () => {
     const events: PilotEvent[] = []
     const f = fake(200)
     const wrapped = createFetch({ fetch: f.fetch, dedupe: true, onEvent: (e) => events.push(e) })
-    await Promise.all([wrapped(URL_), wrapped(URL_)])
+    await Promise.all([wrapped(HREF), wrapped(HREF)])
     expect(events.filter((e) => e.type == 'start')).toHaveLength(1)
   })
 })
 
 describe('createFetch: entry point and types', () => {
   it('is exported from promisepilot/fetch only', () => {
-    expect(Object.keys(sub).sort()).toEqual(
-      ['AbortError', 'RetryError', 'TimeoutError', 'createFetch'].sort(),
+    expect(new Set(Object.keys(sub))).toEqual(
+      new Set(['AbortError', 'RetryError', 'TimeoutError', 'createFetch']),
     )
     expect('createFetch' in root).toBe(false)
   })

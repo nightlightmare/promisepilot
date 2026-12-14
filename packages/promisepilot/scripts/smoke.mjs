@@ -357,7 +357,7 @@ const checkFetch = async (m) => {
   const events = []
   const wrapped = m.createFetch({
     fetch: fake,
-    retry: { minDelay: 1 },
+    retry: { minDelay: 20, jitter: 'none' }, // long enough for Date.now() to move: shorter waits are not reported
     onEvent: (e) => events.push(e),
   })
   const res = await wrapped('https://example.com/a?token=secret')

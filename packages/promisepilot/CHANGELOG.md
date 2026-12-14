@@ -1,5 +1,38 @@
 # promisepilot
 
+## 0.2.0
+
+### Minor Changes
+
+- 520d00a: Add a distributed rate limit (stage 3): `promisepilot/distributed`.
+  
+  - `createDistributedLimiter({ store, limit, interval, prefix, failOpen, clock })` limits how often tasks start per key across every process sharing a `RateStore`: at most `limit` starts in any `interval` ms (sliding window, on the store's clock). `run(key, fn, { signal })` and `get(key)`, a `Runner` bound to the key.
+  - Per key, callers wait in FIFO order and only the first asks the store; a wait is one timer, and nothing is kept for keys nobody waits for. An aborted waiter leaves at once; a start recorded for an aborted head goes to the next waiter.
+  - Store errors reject the caller with the store's error, or run it with `failOpen: true`.
+  - `memoryRateStore({ clock })`: the in-memory reference store for tests and single-process use. Redis, Valkey and Upstash come with `@promisepilot/redis`.
+  - `RateStore` is `{ take(key, { limit, interval }): Promise<number> }`; implement it for your own backend.
+  - A new subpath, not re-exported from the root. Size: `createDistributedLimiter` 0.69 kB, `memoryRateStore` 0.24 kB, the whole subpath 0.87 kB min+gzip.
+- aa41a41: Add `promisepilot/fetch`: `createFetch(opts)` returns a drop-in `fetch` with ready-made policies,
+  applied in the order dedupe → retry → limiter → timeout. Idempotent requests are retried by default
+  (`retries: 2`) on network errors, timeouts and 408, 425, 429, 500, 502, 503 and 504, honouring
+  `Retry-After`. A call resolves with the last response when retries run out on a status, and rejects
+  with `RetryError` when they run out on an error. Retried responses have their body cancelled. Also
+  in this release: a per-attempt `timeout` until the headers, a `limiter` (a `Runner`, or one per
+  request), opt-in `dedupe` of concurrent `GET`/`HEAD` calls with a response clone per caller, and
+  `onEvent` with HTTP attributes (never the full URL). `createFetch` is not re-exported from the root
+  entry.
+- 9ce5b49: Add `promisepilot/observe`: opt-in observers for logs, metrics and traces. `observeRetry` and
+  `observeHedge` return drop-in versions of `retry` and `hedge`; `observeLimiter`,
+  `observeKeyedLimiter` and `observeBreaker` return drop-in instances. Every call becomes an operation
+  that emits `start`, `wait`, `attempt` and `finish` events with flat, OpenTelemetry-compatible
+  attributes (`promisepilot.*`, `error.type`) and an outcome (`success`, `error`, `aborted`,
+  `timeout`, `rejected`). An optional `around` hook runs every attempt, for tracing contexts. The
+  subpath is not re-exported from the root, so the root bundle does not grow.
+
+### Patch Changes
+
+- 6b9c4a0: `createFetch` no longer reports a `queue` wait when no `limiter` is set (a clock tick between two statements could produce one).
+
 ## 0.1.0
 
 ### Minor Changes

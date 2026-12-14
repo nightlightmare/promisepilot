@@ -16,7 +16,7 @@ Decisions that are hard to reverse or surprising also have an ADR (28–35).
   2.4 kB of 2.45 kB; `debounceAsync()` 762 B; `hedge()` 688 B. The two most-used primitives have
   no room for new code.
 - **Changesets** (`@changesets/cli` 3.0.3 in the lockfile): in a workspace, the root
-  `package.json` is the *root package* and is never versioned; only workspace packages are. A
+  `package.json` is the _root package_ and is never versioned; only workspace packages are. A
   peer-dependency bump of an internal package bumps its dependents (patch) only when the new
   version leaves the declared range (`assemble-release-plan` 7.0.0); `devDependencies` never cause
   a bump.
@@ -253,16 +253,17 @@ Decisions that are hard to reverse or surprising also have an ADR (28–35).
 
   ```ts
   interface PilotEvent {
-    type: 'start' | 'wait' | 'attempt' | 'finish';
-    id: number;          // operation id, unique per process; joins the events of one call
-    time: number;        // clock.now() when it happened (ended), ms
-    error?: unknown;     // on a failed attempt or finish
-    attributes: Record<string, string | number | boolean>;
+    type: 'start' | 'wait' | 'attempt' | 'finish'
+    id: number // operation id, unique per process; joins the events of one call
+    time: number // clock.now() when it happened (ended), ms
+    error?: unknown // on a failed attempt or finish
+    attributes: Record<string, string | number | boolean>
   }
   ```
 
   Attributes are flat, OpenTelemetry `AttributeValue`-compatible primitives, named in the
   `promisepilot.*` namespace plus stable semantic-convention names (`error.type`, HTTP ones).
+
 - Why: an adapter can pass `attributes` to any OpenTelemetry API unchanged; `error` keeps the
   original value for `recordException` without stringifying it in the core.
 
@@ -325,13 +326,16 @@ Decisions that are hard to reverse or surprising also have an ADR (28–35).
 
   ```ts
   // promisepilot/observe
-  type ObserveOptions = { name?: string; clock?: Clock };
-  function observeRetry(observer: Observer, opts?: ObserveOptions): typeof retry;
-  function observeHedge(observer: Observer, opts?: ObserveOptions): typeof hedge;
-  function observeLimiter(limiter: Limiter, observer: Observer, opts?: ObserveOptions): Limiter;
-  function observeKeyedLimiter<Key>(limiter: KeyedLimiter<Key>, observer: Observer,
-    opts?: ObserveOptions & { keyAttribute?: (key: Key) => string | undefined }): KeyedLimiter<Key>;
-  function observeBreaker(breaker: Breaker, observer: Observer, opts?: ObserveOptions): Breaker;
+  type ObserveOptions = { name?: string; clock?: Clock }
+  function observeRetry(observer: Observer, opts?: ObserveOptions): typeof retry
+  function observeHedge(observer: Observer, opts?: ObserveOptions): typeof hedge
+  function observeLimiter(limiter: Limiter, observer: Observer, opts?: ObserveOptions): Limiter
+  function observeKeyedLimiter<Key>(
+    limiter: KeyedLimiter<Key>,
+    observer: Observer,
+    opts?: ObserveOptions & { keyAttribute?: (key: Key) => string | undefined },
+  ): KeyedLimiter<Key>
+  function observeBreaker(breaker: Breaker, observer: Observer, opts?: ObserveOptions): Breaker
   ```
 
 - Why: function primitives get an observed drop-in function, instances an observed drop-in
@@ -364,8 +368,8 @@ Decisions that are hard to reverse or surprising also have an ADR (28–35).
 - **Adopted:**
 
   ```ts
-  type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
-  function createFetch(opts?: FetchOptions): Fetch;
+  type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+  function createFetch(opts?: FetchOptions): Fetch
   ```
 
   The result has `fetch`'s signature, so it drops in wherever a `fetch` is accepted (composition
@@ -522,20 +526,26 @@ Decisions that are hard to reverse or surprising also have an ADR (28–35).
 
   ```ts
   // promisepilot/distributed
-  interface RateStore { take(key: string, rule: { limit: number; interval: number }): Promise<number> }
-  function createDistributedLimiter(opts: {
-    store: RateStore;
-    limit: number;            // integer ≥ 1
-    interval: number;         // ms, finite > 0
-    prefix?: string;          // default 'promisepilot:'; the store key is prefix + key
-    failOpen?: boolean;       // default false
-    clock?: Clock;
-  }): DistributedLimiter;
-  interface DistributedLimiter {
-    run<T>(key: string, fn: (signal: AbortSignal) => Promise<T>, opts?: { signal?: AbortSignal }): Promise<T>;
-    get(key: string): Runner;  // run bound to key, for createFetch and wrappers
+  interface RateStore {
+    take(key: string, rule: { limit: number; interval: number }): Promise<number>
   }
-  function memoryRateStore(opts?: { clock?: Clock }): RateStore;
+  function createDistributedLimiter(opts: {
+    store: RateStore
+    limit: number // integer ≥ 1
+    interval: number // ms, finite > 0
+    prefix?: string // default 'promisepilot:'; the store key is prefix + key
+    failOpen?: boolean // default false
+    clock?: Clock
+  }): DistributedLimiter
+  interface DistributedLimiter {
+    run<T>(
+      key: string,
+      fn: (signal: AbortSignal) => Promise<T>,
+      opts?: { signal?: AbortSignal },
+    ): Promise<T>
+    get(key: string): Runner // run bound to key, for createFetch and wrappers
+  }
+  function memoryRateStore(opts?: { clock?: Clock }): RateStore
   ```
 
   A global limit uses one constant key. Concurrency is not distributed: compose a local
@@ -669,17 +679,25 @@ Decisions that are hard to reverse or surprising also have an ADR (28–35).
 - **Adopted: (b)** (ADR 35):
 
   ```ts
-  type AsyncState<T> = { status: 'idle' | 'pending' | 'success' | 'error'; data: T | undefined; error: unknown };
-  function useDebouncedAsync<A extends unknown[], T>(fn: (...args: [...A, AbortSignal]) => Promise<T>,
-    wait: number, opts?: { leading?: boolean; trailing?: boolean; maxWait?: number; clock?: Clock }):
-    AsyncState<T> & { run(...args: A): void; cancel(): void; flush(): void };
-  function useLatestAsync<A extends unknown[], T>(fn: (...args: [...A, AbortSignal]) => Promise<T>):
-    AsyncState<T> & { run(...args: A): void; cancel(): void };
+  type AsyncState<T> = {
+    status: 'idle' | 'pending' | 'success' | 'error'
+    data: T | undefined
+    error: unknown
+  }
+  function useDebouncedAsync<A extends unknown[], T>(
+    fn: (...args: [...A, AbortSignal]) => Promise<T>,
+    wait: number,
+    opts?: { leading?: boolean; trailing?: boolean; maxWait?: number; clock?: Clock },
+  ): AsyncState<T> & { run(...args: A): void; cancel(): void; flush(): void }
+  function useLatestAsync<A extends unknown[], T>(
+    fn: (...args: [...A, AbortSignal]) => Promise<T>,
+  ): AsyncState<T> & { run(...args: A): void; cancel(): void }
   ```
 
   Both accept functions without a signal parameter (the overloads of ADR 12). `clock` is passed
   to `debounceAsync`, so tests drive the debounce with the manual clock as everywhere else
   (`latest` has no timers and needs none).
+
 - Why: with (a), the common `search(q).then(setItems)` rejects with `AbortError` on every
   supersede and on unmount, which is an unhandled rejection unless every caller catches; (b) keeps
   stale results out of state by construction.

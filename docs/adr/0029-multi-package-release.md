@@ -27,8 +27,8 @@ released only when the new version leaves the declared range.
   - **release** if no GitHub release `<name>@<version>` exists: tag the commit
     `<name>@<version>` and create the release from that version's section of the package's
     `CHANGELOG.md`.
-  Checking the two separately lets a re-run finish whatever an earlier run left, including a first
-  publish done by hand.
+    Checking the two separately lets a re-run finish whatever an earlier run left, including a first
+    publish done by hand.
 - Tags are `<name>@<version>` for every package from the next release on (`promisepilot@0.2.0`,
   `@promisepilot/redis@0.1.0`). The existing `v0.1.0` stays.
 - Integrations declare `peerDependencies: { "promisepilot": ">=0.N.0 <1" }` (N: the first core

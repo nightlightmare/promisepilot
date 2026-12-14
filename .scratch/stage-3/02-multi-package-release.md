@@ -13,8 +13,8 @@ Stage 3 (`docs/design/stage-3.md` Q7–Q11, Q17, ADR 29).
   - **release** when `gh release view <name>@<version>` fails: create the release with tag
     `<name>@<version>` on `$GITHUB_SHA` and notes from that version's section of the package's
     `CHANGELOG.md` (the existing `awk` logic, moved into the script).
-  The two checks are independent, so a re-run finishes a half-done release and a version first
-  published by hand only gets its tag and release.
+    The two checks are independent, so a re-run finishes a half-done release and a version first
+    published by hand only gets its tag and release.
 - `release.yml`: keep the file name (the core's trusted publisher references it), keep
   `id-token: write` and `contents: write`, `npm install -g npm@latest` (≥ 11.5.1), and run the
   script whenever any package needs work (the script exits early when nothing does; install and

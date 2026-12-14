@@ -16,8 +16,8 @@ Works in Node 20+, Bun, Deno, browsers and Workers. ESM and CommonJS, fully type
 
 > **Status:** pre-1.0; see the [changelog](./CHANGELOG.md) for release history. The package ships the core primitives, retry, the limiter (concurrency, rate
 > limit with a sliding window or a token bucket, priorities) with `mapLimit`, the timing helpers (`debounceAsync`, `throttleAsync`,
-> `latest`, `dedupe`), a circuit breaker (`createBreaker`), DataLoader-like batching (`batch`)
-> and a manual clock for tests (`promisepilot/testing`).
+> `latest`, `dedupe`), a circuit breaker (`createBreaker`), DataLoader-like batching (`batch`),
+> hedged requests (`hedge`, `hedged`) and a manual clock for tests (`promisepilot/testing`).
 
 ## Why
 
@@ -231,6 +231,28 @@ const getUser = batch((ids: string[], signal: AbortSignal) => api.getUsers(ids, 
 const [alice, bob] = await Promise.all([getUser('alice'), getUser('bob', { signal })])
 ```
 
+## Hedged requests
+
+> **Only for idempotent operations.** A hedged call may run your function several times at once;
+> aborting the losers does not undo what they already did on the server.
+
+```ts
+import { hedge, hedged } from 'promisepilot/hedge'
+
+// If the request has not succeeded after 50 ms, send a second one; the first success wins and
+// the other request is aborted.
+const res = await hedge((signal) => fetch(url, { signal }), { delay: 50, signal })
+
+// Hedge after the p95 latency of recent successful calls (50 ms until 20 latencies are recorded).
+const getUser = hedged((id: string, signal: AbortSignal) => api.getUser(id, { signal }), {
+  delay: { percentile: 95, initial: 50 },
+})
+```
+
+A failed attempt does not stop the others; when every attempt has failed, the call rejects with the
+first attempt's error, exactly what you would have got without hedging. Hedging is not retrying:
+compose with `retryable` for that.
+
 ## Composition
 
 Wrappers keep the function signature, so they nest in either order. The order decides what holds a
@@ -294,7 +316,7 @@ const res = await withTimeout((signal) => fetch(url, { signal }), 5000)
 
 ### `promisepilot`
 
-Everything below (retry, limiter, timing, breaker and batch), plus `sleep`, `withTimeout`, `anySignal`, `AbortError`, `TimeoutError`, `QueueClearedError`, `defaultClock` and the `Clock` type.
+Everything below (retry, limiter, timing, breaker, batch and hedge), plus `sleep`, `withTimeout`, `anySignal`, `AbortError`, `TimeoutError`, `QueueClearedError`, `defaultClock` and the `Clock` type.
 
 #### `sleep(ms, opts?)`
 
@@ -557,6 +579,40 @@ Cancellation:
 - A caller aborted before dispatch rejects at once and leaves the batch (its key too, if no other caller waits for it). A batch left empty is never dispatched.
 - A caller aborted after dispatch rejects at once. The `signal` given to `loadMany` aborts only when every caller of that batch has aborted.
 - Every abort listener is removed when its caller settles.
+
+### `promisepilot/hedge`
+
+Exports `hedge`, `hedged`, `AbortError` and the `HedgeOptions` and `PercentileDelay` types.
+
+#### `hedge(fn, opts)`
+
+Calls `fn(signal)` (the **primary**) and, while no attempt has succeeded, calls it again (a
+**hedge**) `delay` ms after the previous attempt started, up to `maxHedges` times. Every attempt
+gets its own signal.
+
+| Option      | Default                       | Meaning                                                                                                                    |
+| ----------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `delay`     | required                      | ms before each next hedge (finite, ≥ 0; `0` hedges on the next timer tick), or `{ percentile, window?, initial }` (below). |
+| `maxHedges` | `1`                           | Extra attempts (integer ≥ 0; `0` never hedges).                                                                            |
+| `signal`    |                               | Aborts the call and every running attempt.                                                                                 |
+| `clock`     | `Date.now`, the global timers | Time source, for tests.                                                                                                    |
+
+- The first success wins; the attempts still running are aborted with `AbortError('Another attempt won')`. The winner's signal is never aborted, so a `fetch` response body stays readable.
+- A failed attempt (a rejection or a synchronous throw) does not stop the others. Once every started attempt has failed, the call rejects with the primary's error and no further hedge starts.
+- An already aborted `signal` rejects with `AbortError` without calling `fn`. A later abort rejects at once, clears the hedge timer and aborts every running attempt. The abort listener is removed when the call settles, and late results or rejections of losers are ignored.
+- `hedge` keeps no history: with a percentile delay it always waits `initial`.
+- Invalid options reject with `RangeError` without calling `fn`.
+
+#### `hedged(fn, opts)`
+
+Returns a function with `fn`'s arguments (minus the trailing signal) whose every call is hedged
+like `hedge`. `opts` are those of `hedge` without `signal`; invalid ones throw `RangeError`.
+
+With `delay: { percentile, window = 100, initial }`, the function records the latency of every call's
+winning attempt (from that attempt's start to its success) in a ring buffer of the latest `window`
+latencies, shared by all its calls. Until `window / 5` are recorded it waits `initial` ms; then it
+waits the `percentile` (0–100, nearest rank: `95` is p95, `100` the slowest) of the buffer, read
+whenever a hedge is scheduled. Failed and aborted calls record nothing.
 
 ## Testing your code
 

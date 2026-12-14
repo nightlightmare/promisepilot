@@ -8,6 +8,7 @@ export default defineConfig({
     timing: 'src/timing/index.ts',
     breaker: 'src/breaker/index.ts',
     batch: 'src/batch/index.ts',
+    hedge: 'src/hedge/index.ts',
     testing: 'src/testing/index.ts',
   },
   format: ['esm', 'cjs'],

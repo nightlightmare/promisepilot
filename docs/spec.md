@@ -186,6 +186,22 @@ function batch<K, V>(
   loadMany: (keys: K[], signal: AbortSignal) => Promise<ReadonlyArray<V | Error> | ReadonlyMap<K, V | Error>>,
   opts?: BatchOptions<K>): BatchedFn<K, V>;
 
+// ---------- Hedged requests (stage 2, promisepilot/hedge) ----------
+interface PercentileDelay {
+  percentile: number;            // in [0, 100], nearest rank: 95 = p95
+  window?: number;               // latest latencies kept; default 100
+  initial: number;               // ms until window / 5 latencies are recorded
+}
+interface HedgeOptions {
+  delay: number | PercentileDelay; // ms before each next hedge
+  maxHedges?: number;              // extra attempts; default 1
+  signal?: AbortSignal;
+  clock?: Clock;
+}
+function hedge<T>(fn: (signal: AbortSignal) => Promise<T>, opts: HedgeOptions): Promise<T>;
+function hedged<A extends unknown[], T>(fn: (...args: [...A, AbortSignal]) => Promise<T>,
+  opts: Omit<HedgeOptions, 'signal'>): (...args: A) => Promise<T>; // keeps the latency window across calls
+
 // ---------- Signal utilities ----------
 function anySignal(...signals: (AbortSignal | undefined)[]): { signal: AbortSignal; dispose(): void };
 ```
@@ -237,10 +253,12 @@ promisepilot/
 │  │  └─ breaker.ts        # createBreaker (stage 2)
 │  ├─ batch/
 │  │  └─ batch.ts          # batch (stage 2)
+│  ├─ hedge/
+│  │  └─ hedge.ts          # hedge, hedged (stage 2)
 │  ├─ testing/
 │  │  └─ manual-clock.ts
 │  └─ index.ts
-└─ package.json            # exports: ".", "./retry", "./limiter", "./timing", "./breaker", "./batch", "./testing"
+└─ package.json            # exports: ".", "./retry", "./limiter", "./timing", "./breaker", "./batch", "./hedge", "./testing"
 ```
 
 **Key decisions:**
@@ -251,7 +269,7 @@ promisepilot/
 - **Priorities** are implemented with a binary heap; FIFO order is kept for equal priority (an insertion counter as the secondary key).
 - **Clock injection** allows testing without global fake timers and gives users the same tool.
 - **No Node APIs:** works in the browser, Deno, Bun, Workers.
-- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.25 kB (1.2 kB until ADR 25; ≤ 1.5 kB with `tokenBucket`, ≤ 1.6 kB with `aimd`), `createKeyedLimiter` ≤ 1.6 kB (with `createLimiter`), `createBreaker` ≤ 0.8 kB, `batch` ≤ 0.85 kB (stage-2 budgets: §10). A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
+- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.25 kB (1.2 kB until ADR 25; ≤ 1.5 kB with `tokenBucket`, ≤ 1.6 kB with `aimd`), `createKeyedLimiter` ≤ 1.6 kB (with `createLimiter`), `createBreaker` ≤ 0.8 kB, `batch` ≤ 0.85 kB, `hedge` ≤ 0.7 kB, `hedged` ≤ 0.8 kB (stage-2 budgets: §10). A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
 
 ## 6. Test plan
 
@@ -279,6 +297,7 @@ promisepilot/
   - aimd: +1 per full round of successes up to `max`; an overload error sets `max(min, floor(current · decrease))`; a burst of N concurrent overload errors decreases once (once per in-flight generation); other errors change nothing; `setConcurrency` detaches it for good; every limiter and every key keeps its own limit; a simulated backend with a hidden capacity makes the limit converge to it and oscillate between about half of it and one above it;
   - token bucket: a full bucket bursts `capacity` starts, then one start per `1000 / refillPerSec` ms at the exact moment a token is available; refill starts at limiter creation with `initial` tokens; every limiter gets its own bucket from one spec; only real starts take tokens.
 - **keyed limiter:** every key gets its own limiter and rate state; idle keys are dropped after `idleTimeout` (counted from when the last task settled) and LRU first over `maxKeys`; busy keys never are (`size` may exceed `maxKeys` until they are idle); `delete` clears and forgets a key; no timer is pending, whatever the keys do.
+- **hedge:** a primary that settles before `delay` starts no hedge; hedges start every `delay` ms up to `maxHedges`; the first success wins and only the attempts still running are aborted (the winner's signal never is); a failed attempt does not stop the others; once every started attempt has failed, the call rejects with the primary's error and no further hedge starts; an already aborted signal never calls `fn`; an abort rejects at once and aborts every running attempt; `hedged` uses `initial` until `window / 5` winner latencies are recorded, then the nearest-rank percentile of the latest `window`.
 - **debounce/throttle/latest/dedupe:**
   - only the last call is executed;
   - `share` and `reject` modes for superseded calls;
@@ -292,6 +311,7 @@ promisepilot/
 - Token bucket: with random capacities, (fractional) refill rates, `initial` and arrival times, any window of length `t` holds at most `capacity + refillPerSec·t` starts; after any history and any idle time, at most `capacity` tasks start at once.
 - Keyed limiter: with random runs, `get`s, `delete`s and abort moments over a few keys and random `maxKeys` and `idleTimeout`, no key ever runs more than `concurrency` tasks at once and never on two limiters at once (a busy key is never dropped), every task settles once, and every key is dropped once idle long enough.
 - AIMD: with random `min`, `max`, `decrease` and sequences of successes, overload errors and other errors, the limit stays in `[min, max]`, no task starts while `concurrency` tasks already run, and a burst of concurrent overload errors decreases the limit exactly once.
+- Hedge: with random delays, `maxHedges` and attempt durations and outcomes, attempts start exactly at multiples of `delay` while the race is open, the earliest success wins (the primary's error when all fail), exactly the attempts still in flight are aborted, and no timer is left.
 - For `latest`, with random sequences of calls and response times, the final value always corresponds to the last call.
 
 ### 6.3 Leaks and reliability
@@ -439,6 +459,7 @@ MIT © Your Name
     "./timing":  { "types": "./dist/timing.d.ts",  "import": "./dist/timing.js",  "require": "./dist/timing.cjs" },
     "./breaker": { "types": "./dist/breaker.d.ts", "import": "./dist/breaker.js", "require": "./dist/breaker.cjs" },
     "./batch":   { "types": "./dist/batch.d.ts",   "import": "./dist/batch.js",   "require": "./dist/batch.cjs" },
+    "./hedge":   { "types": "./dist/hedge.d.ts",   "import": "./dist/hedge.js",   "require": "./dist/hedge.cjs" },
     "./testing": { "types": "./dist/testing.d.ts", "import": "./dist/testing.js", "require": "./dist/testing.cjs" }
   }
 }
@@ -489,7 +510,7 @@ MIT © Your Name
 
 ### Stage 2: going deeper
 
-Designed with the maintainer in issues #13–#18; the decisions below are final. Shared rules for every stage-2 feature:
+Designed with the maintainer in issues #13–#18; the decisions below are final. **Stage 2 is complete:** all six features are implemented. Shared rules for every stage-2 feature:
 
 - Each feature ships as its own minor release (one feature per release).
 - The root entry re-exports everything; the whole-package budget is **6.5 kB** min+gzip (ADR 15). Every feature has its own budget for its typical import; `createLimiter()` stays ≤ 1.2 kB (1.25 kB since AIMD: the `concurrency` getter and the generic strategy hook, ADR 25).
@@ -609,7 +630,7 @@ createLimiter({ concurrency: aimd({ max: 32 }) });
 - Tests: a simulated backend with a hidden capacity: the limit converges to and oscillates around it; a burst of N concurrent overload errors decreases once.
 - Budget: `aimd` adds ≤ 0.35 kB to a typical `createLimiter` import (304 B at release; `createLimiter` + `aimd` ≤ 1.6 kB; `createLimiter()` itself ≤ 1.25 kB and the whole `./limiter` subpath ≤ 2.45 kB, ADR 25). Details the issue left open are in ADR 24: `ConcurrencyStrategy` is `(set) => watch` with an internal shape, the limit is an integer (successes are counted and +1 is added after `current` of them, with no floating-point drift), a generation is bumped by every decrease and a task can decrease only in the generation it started in, successes always count, a throwing `isOverload` counts as overload (as in the breaker), `setConcurrency` detaches AIMD for good, and options are validated in `aimd()`.
 
-#### Hedged requests (#18, planned)
+#### Hedged requests (#18, implemented)
 
 ```ts
 // promisepilot/hedge
@@ -632,7 +653,7 @@ function hedged<A extends unknown[], T>(fn: (...args: [...A, AbortSignal]) => Pr
 - A failed attempt does not stop the others; if all fail, reject with the primary's error (what the caller would have got without hedging).
 - Percentile delay: `hedged` records latencies of successful attempts in a ring buffer of `window` samples and uses the given percentile; until `window / 5` samples exist it uses `initial`.
 - The README warns: only for idempotent operations.
-- Budget: `hedge()` ≤ 0.5 kB; `hedged()` with a percentile delay ≤ 0.8 kB.
+- Budget: `hedge()` ≤ 0.7 kB (0.5 kB in #18; raised in ADR 27, 688 B at release); `hedged()` with a percentile delay ≤ 0.8 kB (794 B); the whole `./hedge` subpath ≤ 0.9 kB. Details the issue left open are in ADR 26: every attempt has its own signal and the winner's is never aborted, losers still running abort with `AbortError('Another attempt won')`, once every started attempt has failed the call rejects at once with the primary's error and later hedges never start (hedging is not retry), the percentile is nearest rank over the latest `window` winner latencies (each from its own attempt's start) and is read when each hedge timer is set, `hedge` alone keeps no history and always uses `initial`, `hedged` has the timing overloads of ADR 12, and options are validated (`hedged` throws, `hedge` rejects).
 
 ### Stage 3: integrations
 

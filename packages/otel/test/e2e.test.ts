@@ -85,7 +85,8 @@ describe('otelObserver end to end', () => {
   it('observeRetry: a failure that runs out of retries is an ERROR with the RetryError', async () => {
     const retry = observeRetry(otelObserver({ tracer: env.tracer }))
     await expect(
-      retry(() => Promise.reject(new Error('down')), { retries: 1, minDelay: 1 }),
+      // A fixed wait longer than a Date.now() tick, so the wait event is always reported.
+      retry(() => Promise.reject(new Error('down')), { retries: 1, minDelay: 20, jitter: 'none' }),
     ).rejects.toMatchObject({ name: 'RetryError' })
     const [op] = byName(env.spans(), 'promisepilot.retry')
     expect(op!.status.code).toBe(SpanStatusCode.ERROR)

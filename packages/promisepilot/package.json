@@ -15,6 +15,7 @@
     "distributed",
     "distributed-rate-limit",
     "exponential-backoff",
+    "fetch",
     "hedge",
     "hedged-requests",
     "p-limit",
@@ -142,6 +143,16 @@
       "require": {
         "types": "./dist/observe.d.cts",
         "default": "./dist/observe.cjs"
+      }
+    },
+    "./fetch": {
+      "import": {
+        "types": "./dist/fetch.d.ts",
+        "default": "./dist/fetch.js"
+      },
+      "require": {
+        "types": "./dist/fetch.d.cts",
+        "default": "./dist/fetch.cjs"
       }
     },
     "./package.json": "./package.json"
@@ -300,6 +311,19 @@
       "path": "dist/observe.js",
       "gzip": true,
       "limit": "2.65 kB"
+    },
+    {
+      "name": "./fetch: createFetch()",
+      "path": "dist/fetch.js",
+      "import": "{ createFetch }",
+      "gzip": true,
+      "limit": "2.3 kB"
+    },
+    {
+      "name": "./fetch (whole subpath)",
+      "path": "dist/fetch.js",
+      "gzip": true,
+      "limit": "2.3 kB"
     },
     {
       "name": "./testing (whole subpath)",

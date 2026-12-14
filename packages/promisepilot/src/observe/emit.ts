@@ -92,7 +92,8 @@ export const errorType = (error: unknown): string => {
 
 /**
  * Starts an operation of `source`: emits `start` now. `base` attributes go on every event,
- * `start` ones on `start` only.
+ * `start` ones on `start` only; `result` adds attributes of an attempt's or the operation's value
+ * or error to its `attempt` and `finish` events.
  */
 export const operation = (
   observer: Observer,
@@ -100,6 +101,7 @@ export const operation = (
   source: string,
   base?: PilotAttributes,
   start?: PilotAttributes,
+  result?: (x: unknown) => PilotAttributes | undefined,
 ): Operation => {
   const { onEvent, around } = typeof observer == 'function' ? { onEvent: observer } : observer
   const now = clock ? () => clock.now() : Date.now
@@ -119,7 +121,8 @@ export const operation = (
     failed?: boolean,
     x?: unknown,
   ) => {
-    const attributes = { ...attrs, ...a }
+    // `x` is undefined on `start` and `wait`.
+    const attributes = { ...attrs, ...a, ...result?.(x) }
     if (since !== undefined) attributes[P + 'duration_ms'] = time - since
     if (failed !== undefined) attributes[P + 'outcome'] = failed ? outcome(x) : 'success'
     if (failed) attributes['error.type'] = errorType(x)
@@ -163,7 +166,7 @@ export const operation = (
         r(around ? around({ id, attempt: n, attributes: { ...attrs, ...a } }, fn) : fn()),
       )
       p.then(
-        () => close(false),
+        (v) => close(false, v),
         (x: unknown) => close(true, x),
       )
       return p
@@ -179,7 +182,7 @@ export const operation = (
       }
       return p.then(
         (value) => {
-          fin(false)
+          fin(false, value)
           return value
         },
         (x: unknown) => {

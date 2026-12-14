@@ -25,6 +25,17 @@ export const status =
     return (codes.length ? codes : [408, 425, 429, 500, 502, 503, 504]).includes(s as number)
   }
 
+/** Network failures; see `retryOn.network`. */
+export const network: Predicate = (err) => {
+  const e = err as ErrorLike | null | undefined
+  if (!e || typeof e != 'object') return false
+  return (
+    e.name == 'TimeoutError' ||
+    (e instanceof TypeError && NETWORK_MESSAGE.test(String(e.message))) ||
+    NETWORK_CODE.test(String(e.code ?? e.cause?.code))
+  )
+}
+
 /** Ready-made `shouldRetry` predicates. */
 export const retryOn: {
   /** Network failures: fetch `TypeError`s, transient socket error codes, and timeouts. */
@@ -34,15 +45,7 @@ export const retryOn: {
   /** Matches when any of the predicates does. */
   any(...preds: Predicate[]): Predicate
 } = {
-  network: () => (err) => {
-    const e = err as ErrorLike | null | undefined
-    if (!e || typeof e != 'object') return false
-    return (
-      e.name == 'TimeoutError' ||
-      (e instanceof TypeError && NETWORK_MESSAGE.test(String(e.message))) ||
-      NETWORK_CODE.test(String(e.code ?? e.cause?.code))
-    )
-  },
+  network: () => network,
   status,
   any:
     (...preds) =>

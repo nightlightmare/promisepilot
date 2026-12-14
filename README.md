@@ -18,12 +18,23 @@ npm install promisepilot
 
 Works in Node 20+, Bun, Deno, browsers and Workers. ESM and CommonJS, fully typed.
 
+```ts
+import { createLimiter } from 'promisepilot'
+import { createFetch } from 'promisepilot/fetch'
+
+// A drop-in fetch: idempotent requests are retried on network errors and 408/425/429/5xx
+// (Retry-After honoured), every attempt times out after 5 s and at most 8 run at once.
+const api = createFetch({ timeout: 5000, limiter: createLimiter({ concurrency: 8 }) })
+
+const res = await api('https://api.example.com/users/42', { signal })
+if (res.ok) console.log(await res.json())
+```
+
 > **Status:** pre-1.0; see the [changelog](https://github.com/nightlightmare/promisepilot/blob/main/packages/promisepilot/CHANGELOG.md) for release history (GitHub releases are tagged `promisepilot@<version>`; 0.1.0 is `v0.1.0`). The package ships the core primitives, retry, the limiter (concurrency, rate
 > limit with a sliding window or a token bucket, priorities) with `mapLimit`, the timing helpers (`debounceAsync`, `throttleAsync`,
 > `latest`, `dedupe`), a circuit breaker (`createBreaker`), DataLoader-like batching (`batch`),
-> hedged requests (`hedge`, `hedged`), observers for logs and traces (`promisepilot/observe`) and a manual clock for tests (`promisepilot/testing`).
-> hedged requests (`hedge`, `hedged`), a distributed rate limiter (`promisepilot/distributed`) and a
-> manual clock for tests (`promisepilot/testing`).
+> hedged requests (`hedge`, `hedged`), a wrapped `fetch` with ready-made policies (`promisepilot/fetch`), observers for logs and traces (`promisepilot/observe`),
+> a distributed rate limiter (`promisepilot/distributed`) and a manual clock for tests (`promisepilot/testing`).
 
 ## Why
 
@@ -33,6 +44,70 @@ You probably have `p-retry`, `p-limit`, `p-queue`, `lodash.debounce`, a hand-wri
 - **Composable.** Wrappers return functions with the same signature.
 - **Predictable errors.** `AbortError`, `TimeoutError`, `RetryError` (with every attempt), `StopRetry` and `QueueClearedError`.
 - **Deterministic tests.** Time (`clock`) and randomness (`random`) are injectable.
+
+## Wrapped fetch
+
+`createFetch(opts)` from `promisepilot/fetch` returns a function with `fetch`'s signature, so it
+drops in wherever a `fetch` is accepted. It applies, in this order: dedupe → retry → limiter →
+timeout → `fetch`. Every attempt takes a limiter slot; no slot is held during a backoff pause.
+
+```ts
+import { createKeyedLimiter } from 'promisepilot'
+import { createFetch } from 'promisepilot/fetch'
+
+const perHost = createKeyedLimiter<string>({ concurrency: 4, rate: { limit: 10, interval: 1000 } })
+
+const api = createFetch({
+  retry: { retries: 3, totalTimeout: 20_000 }, // default { retries: 2 }; false turns it off
+  timeout: 5000, // per attempt, until the response headers
+  limiter: (req) => perHost.get(req.url.host), // a limiter, or one per request (or undefined)
+  dedupe: true, // join concurrent identical GET/HEAD calls
+  onEvent: console.log, // events, see Observability
+})
+```
+
+**What is retried.** Requests whose method is idempotent (`retry.methods`, default `GET`, `HEAD`,
+`OPTIONS`, `TRACE`, `PUT`, `DELETE`) on a status in `retry.statuses` (default 408, 425, 429, 500,
+502, 503, 504), on a network error (`retryOn.network()`) or on a `timeout`. `Retry-After` (seconds or
+a date) is honoured. `POST` and `PATCH` are sent once unless you add them to `methods`. A request
+whose `init.body` is a `ReadableStream` is sent once; other bodies are sent again, and a `Request`
+input is cloned for every attempt (never consumed). A `shouldRetry` of your own replaces the status
+and network rule (not the method rule) and sees every response that is not `ok` and every error.
+
+**What a call settles with.** Like `fetch`, a response that is not retried resolves the call
+whatever its status, so `if (res.ok)` keeps working:
+
+| What happened                                  | The call                                      |
+| ---------------------------------------------- | --------------------------------------------- |
+| A response that is not retried (200, 404, ...) | resolves with it                              |
+| Retries ran out on a retryable status          | resolves with the last response               |
+| Retries ran out on an error                    | rejects with `RetryError` (`cause`: the last) |
+| A single attempt (not retried) failed          | rejects with its error (`TypeError`, ...)     |
+| `init.signal` aborted                          | rejects with `AbortError`                     |
+| `timeout` (one attempt) / `retry.totalTimeout` | `TimeoutError` (the first is retried)         |
+
+Responses that are retried have their body cancelled before the pause, so they do not hold a
+connection. `input` and `init` pass through unchanged except `signal`, so platform options
+(`dispatcher` in Node, `next` in Next.js, `cf` in Workers) survive. The underlying `fetch` is
+`opts.fetch`, else `globalThis.fetch` read at every call (mocks installed later are used).
+
+**Signals.** `init.signal` (or a `Request` input's signal) stops any wait and the running attempt.
+Once the call resolved, nothing of ours aborts the response, but your signal still aborts its body.
+
+**Limiter per host.** `limiter` takes anything with `run(fn, { signal })` (a `Runner`): a limiter, a
+keyed limiter's `get(key)`, or a function of `{ method, url, headers }` returning one or `undefined`.
+
+**Dedupe** is off by default. `dedupe: true` joins concurrent `GET` and `HEAD` calls without a body
+whose method, URL and headers are all equal (so different credentials never share a response);
+`dedupe: { key: (req) => string }` sets your own key. Every caller gets its own response
+(`response.clone()`); a caller that aborts rejects alone, and the shared request is aborted when all
+of its callers have. Nothing is cached once it settles.
+
+**Observability.** `onEvent` takes an observer (see [Observability](#observability)): every
+underlying call is an operation with `promisepilot.source: 'fetch'`, `http.request.method`,
+`server.address` and `server.port`; attempts and `finish` carry `http.response.status_code`; limiter
+`queue` and `backoff` waits are reported. The full URL is never emitted: query strings carry
+secrets.
 
 ## Retry with backoff
 
@@ -410,6 +485,10 @@ Attributes are flat strings, numbers and booleans, ready for any OpenTelemetry A
 | `promisepilot.duration_ms`   | `wait`, `attempt`, `finish`   | measured duration (`finish`: since `start`)                           |
 | `promisepilot.outcome`       | `attempt`, `finish`           | `success`, `error`, `aborted`, `timeout` or `rejected`                |
 | `error.type`                 | failed `attempt` and `finish` | the error's `name`, or a thrown `Response`'s status (`'503'`)         |
+| `http.request.method`        | `start` (fetch)               | upper-case method                                                     |
+| `server.address`             | `start` (fetch)               | host name of the URL (never the full URL)                             |
+| `server.port`                | `start` (fetch)               | port, `443`/`80` by default                                           |
+| `http.response.status_code`  | `attempt`, `finish` (fetch)   | status of the response, when one arrived                              |
 
 Outcomes are classified by the error's `name`: `AbortError` is `aborted`, `TimeoutError` is
 `timeout`, `BreakerOpenError` and `QueueClearedError` (refused without running) are `rejected`,
@@ -827,6 +906,38 @@ expired are dropped by a sweep on `take`, at most once per `interval`; no timer 
 To write your own store, implement `take(key, { limit, interval }): Promise<number>`: atomically,
 when fewer than `limit` starts were recorded for `key` in the last `interval` ms, record one and
 resolve `0`; otherwise record nothing and resolve the ms until a start may happen.
+
+### `promisepilot/fetch`
+
+Exports `createFetch`, the `Fetch`, `FetchOptions`, `RequestMeta`, `Runner`, `RetryOptions` and
+`Observer` types, and `AbortError`, `RetryError` and `TimeoutError`. It is not re-exported from
+`promisepilot`. See [Wrapped fetch](#wrapped-fetch).
+
+```ts
+type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+interface RequestMeta {
+  method: string
+  url: URL
+  headers: Headers
+} // method in upper case
+interface Runner {
+  run<T>(fn: (signal: AbortSignal) => Promise<T>, opts?: { signal?: AbortSignal }): Promise<T>
+}
+interface FetchOptions {
+  fetch?: Fetch // default globalThis.fetch, read at every call
+  retry?: false | (Omit<RetryOptions, 'signal'> & { methods?: string[]; statuses?: number[] })
+  timeout?: number // ms per attempt, until the response headers
+  limiter?: Runner | ((request: RequestMeta) => Runner | undefined)
+  dedupe?: boolean | { key?: (request: RequestMeta) => string } // default false
+  onEvent?: Observer
+  name?: string // promisepilot.name of its events
+  clock?: Clock
+}
+function createFetch(opts?: FetchOptions): Fetch
+```
+
+With `dedupe`, a joined caller's own signal does not abort its body after the call resolved; call
+`res.body?.cancel()` to stop reading. Callers joined by dedupe add no events of their own.
 
 ## Testing your code
 

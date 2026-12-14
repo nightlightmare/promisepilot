@@ -338,6 +338,68 @@ const checkObserve = async (m) => {
   // A throwing onEvent changes nothing.
   assert.equal(await m.observeLimiter(core.createLimiter(), brokenObserver).run(async () => 3), 3)
 }
+const checkFetch = async (m) => {
+  // A fake `fetch`: no network on CI runners.
+  const statuses = [503, 200, 503]
+  const cancelled = []
+  let calls = 0
+  const fake = async (input, init) => {
+    assert.ok(init.signal instanceof AbortSignal)
+    calls += 1
+    const status = statuses.shift() ?? 200
+    const i = cancelled.push(false) - 1
+    const body = new ReadableStream({
+      start: (c) => c.enqueue(new TextEncoder().encode('x')),
+      cancel: () => (cancelled[i] = true),
+    })
+    return new Response(body, { status })
+  }
+  const events = []
+  const wrapped = m.createFetch({
+    fetch: fake,
+    retry: { minDelay: 1 },
+    onEvent: (e) => events.push(e),
+  })
+  const res = await wrapped('https://example.com/a?token=secret')
+  assert.equal(res.status, 200)
+  assert.deepEqual(cancelled, [true, false])
+  assert.deepEqual(
+    events.map((e) => e.type),
+    ['start', 'attempt', 'wait', 'attempt', 'finish'],
+  )
+  assert.equal(events[0].attributes['server.address'], 'example.com')
+  assert.ok(!JSON.stringify(events).includes('secret'))
+  // A POST is sent once and resolves with its status.
+  assert.equal((await wrapped(new Request('https://example.com/', { method: 'POST' }))).status, 503)
+  assert.equal(calls, 3)
+  const failing = m.createFetch({
+    retry: { retries: 1, minDelay: 1 },
+    fetch: async () => {
+      throw new TypeError('fetch failed')
+    },
+  })
+  await assert.rejects(failing('https://example.com/'), m.RetryError)
+  await assert.rejects(
+    wrapped('https://example.com/', { signal: AbortSignal.abort() }),
+    m.AbortError,
+  )
+  const joined = m.createFetch({ fetch: async () => new Response('shared'), dedupe: true })
+  const texts = await Promise.all(
+    [joined('https://example.com/'), joined('https://example.com/')].map(async (p) =>
+      (await p).text(),
+    ),
+  )
+  assert.deepEqual(texts, ['shared', 'shared'])
+  const slow = m.createFetch({
+    fetch: (_, init) =>
+      new Promise((resolve, reject) =>
+        init.signal.addEventListener('abort', () => reject(init.signal.reason)),
+      ),
+    timeout: 5,
+    retry: false,
+  })
+  await assert.rejects(slow('https://example.com/'), m.TimeoutError)
+}
 const checks = {
   '.': async (m) => {
     await checkRetry(m)
@@ -361,6 +423,7 @@ const checks = {
   './distributed': checkDistributed,
   './testing': checkTesting,
   './observe': checkObserve,
+  './fetch': checkFetch,
 }
 
 for (const [subpath, target] of Object.entries(pkg.exports)) {

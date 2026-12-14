@@ -2,11 +2,14 @@
 // CI publishes it to the `badges` branch after each push to main, and the README badge reads it
 // from there, so no third-party coverage service is involved.
 //
-//   node scripts/coverage-badge.mjs    after `pnpm coverage`
+//   node scripts/coverage-badge.mjs    after `pnpm coverage` (reads the core's coverage)
 import { readFileSync } from 'node:fs'
 
 const summary = JSON.parse(
-  readFileSync(new URL('../coverage/coverage-summary.json', import.meta.url), 'utf8'),
+  readFileSync(
+    new URL('../packages/promisepilot/coverage/coverage-summary.json', import.meta.url),
+    'utf8',
+  ),
 )
 const pct = Math.floor(summary.total.lines.pct)
 const color = pct >= 95 ? 'brightgreen' : pct >= 90 ? 'green' : pct >= 80 ? 'yellow' : 'red'

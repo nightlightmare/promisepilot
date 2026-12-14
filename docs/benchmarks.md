@@ -3,7 +3,8 @@
 Spec §6.5: limiter throughput against `p-limit` and `p-queue` on 100 000 micro-tasks, and the
 overhead of `retry` without errors against a direct call. Goal: no more overhead than `p-queue`.
 
-Run them with `pnpm bench` (builds `dist`, then runs `bench/run.mjs` with
+Run them with `pnpm --filter promisepilot bench` (builds `dist`, then runs
+`packages/promisepilot/bench/run.mjs` with
 [tinybench](https://github.com/tinylibs/tinybench); `BENCH_TIME=<ms>` sets the time per case).
 Every library used here is a devDependency. Numbers depend on the machine; compare libraries within
 one run, not across runs.

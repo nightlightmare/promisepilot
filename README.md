@@ -775,7 +775,7 @@ const search = debounceAsync(
 
 ## Benchmarks
 
-On 100 000 micro-tasks the limiter is as fast as `p-limit` and about 2.5× faster than `p-queue`; a successful `retry` call adds about 0.7 µs. Numbers and method: [docs/benchmarks.md](./docs/benchmarks.md). Run them with `pnpm bench`.
+On 100 000 micro-tasks the limiter is as fast as `p-limit` and about 2.5× faster than `p-queue`; a successful `retry` call adds about 0.7 µs. Numbers and method: [docs/benchmarks.md](./docs/benchmarks.md). Run them with `pnpm --filter promisepilot bench` (the core lives in `packages/promisepilot` of a pnpm workspace).
 
 ## License
 

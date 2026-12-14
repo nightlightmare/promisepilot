@@ -1,4 +1,4 @@
-import { context, type HrTime } from '@opentelemetry/api'
+import { context, type HrTime, type Tracer } from '@opentelemetry/api'
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks'
 import {
   BasicTracerProvider,
@@ -7,8 +7,16 @@ import {
   type ReadableSpan,
 } from '@opentelemetry/sdk-trace-base'
 
+export interface Env {
+  tracer: Tracer
+  /** Spans ended so far, in the order they ended. */
+  spans(): ReadableSpan[]
+  reset(): void
+  teardown(): void
+}
+
 /** A tracer that exports to memory, and an async context manager registered globally. */
-export const setup = () => {
+export const setup = (): Env => {
   const exporter = new InMemorySpanExporter()
   const provider = new BasicTracerProvider({
     spanProcessors: [new SimpleSpanProcessor(exporter)],
@@ -17,8 +25,7 @@ export const setup = () => {
   context.setGlobalContextManager(manager)
   return {
     tracer: provider.getTracer('test'),
-    /** Spans ended so far, in the order they ended. */
-    spans: (): ReadableSpan[] => exporter.getFinishedSpans(),
+    spans: () => exporter.getFinishedSpans(),
     reset: () => exporter.reset(),
     teardown: () => {
       context.disable()

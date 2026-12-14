@@ -19,7 +19,7 @@ Tags are `<name>@<version>` from the next release on. The core's `0.1.0` keeps i
 
 npm can add a trusted publisher only to a package that already exists, so the first version of each new `@promisepilot/*` package is published by the maintainer (ADR 29, stage-3 Q11). The npm organization `promisepilot` must exist first.
 
-1. Add the package under `packages/<dir>` with `"publishConfig": { "access": "public", "provenance": true }`, `peerDependencies: { "promisepilot": ">=0.N.0 <1" }` and `devDependencies: { "promisepilot": "workspace:*" }`, and a changeset that starts it at `0.1.0`.
+1. Add the package under `packages/<dir>` with `"publishConfig": { "access": "public", "provenance": true }`, `peerDependencies: { "promisepilot": ">=0.N.0 <1" }` and `devDependencies: { "promisepilot": "workspace:*" }`, at version `0.0.0` (the release script skips it until then), and a minor changeset that starts it at `0.1.0`.
 2. When the version PR with its `0.1.0` lands, the release workflow fails on that package's publish (no trusted publisher yet) after publishing and releasing everything before it in dependency order. Check out that commit, build, and publish by hand:
 
    ```sh

@@ -18,6 +18,8 @@ const tracer = new BasicTracerProvider({
 }).getTracer('smoke')
 context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable())
 
+const id = (s) => s.spanContext().spanId
+
 const check = async ({ otelObserver }) => {
   exporter.reset()
   const retry = observeRetry(otelObserver({ tracer }), { name: 'smoke' })
@@ -34,7 +36,6 @@ const check = async ({ otelObserver }) => {
   const named = (name) => spans.filter((s) => s.name == name)
   const [op] = named('smoke')
   const attempts = named('smoke attempt')
-  const id = (s) => s.spanContext().spanId
   assert.equal(attempts.length, 2)
   assert.deepEqual(
     attempts.map((s) => s.status.code),

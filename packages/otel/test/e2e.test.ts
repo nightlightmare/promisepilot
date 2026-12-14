@@ -19,7 +19,7 @@ afterEach(() => env.reset())
 afterAll(() => env.teardown())
 
 const P = 'promisepilot.'
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const sleep = (t: number) => new Promise((r) => setTimeout(r, t))
 
 /** Runs `fn` inside an active `parent` span and ends it; returns its result and the span. */
 const inParent = async <T>(fn: () => Promise<T>) =>
@@ -86,7 +86,7 @@ describe('otelObserver end to end', () => {
     const retry = observeRetry(otelObserver({ tracer: env.tracer }))
     await expect(
       retry(() => Promise.reject(new Error('down')), { retries: 1, minDelay: 1 }),
-    ).rejects.toThrow()
+    ).rejects.toMatchObject({ name: 'RetryError' })
     const [op] = byName(env.spans(), 'promisepilot.retry')
     expect(op!.status.code).toBe(SpanStatusCode.ERROR)
     expect(op!.attributes).toMatchObject({ [P + 'outcome']: 'error', 'error.type': 'RetryError' })
@@ -134,7 +134,9 @@ describe('otelObserver end to end', () => {
     expect(ops).toHaveLength(2)
     expect(byName(spans, 'db attempt')).toHaveLength(2)
     // The second task queued behind the first.
-    const queued = ops.flatMap((s) => s.events).filter((e) => e.attributes![P + 'wait.kind'] == 'queue')
+    const queued = ops
+      .flatMap((s) => s.events)
+      .filter((e) => e.attributes![P + 'wait.kind'] == 'queue')
     expect(queued.length).toBeGreaterThanOrEqual(1)
     expect(ops.every((s) => s.attributes[P + 'source'] == 'limiter')).toBe(true)
   })

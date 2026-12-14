@@ -3,13 +3,13 @@
   "version": "0.0.0",
   "description": "OpenTelemetry spans for promisepilot: one span per operation, one child span per attempt.",
   "keywords": [
+    "circuit-breaker",
     "opentelemetry",
     "otel",
-    "tracing",
     "promisepilot",
-    "retry",
     "rate-limit",
-    "circuit-breaker"
+    "retry",
+    "tracing"
   ],
   "homepage": "https://github.com/nightlightmare/promisepilot/tree/main/packages/otel#readme",
   "bugs": "https://github.com/nightlightmare/promisepilot/issues",
@@ -56,6 +56,12 @@
     "check:publish": "publint && attw --pack . --profile node16 && node scripts/check-pack.mjs",
     "prepack": "cp ../../LICENSE ."
   },
+  "devDependencies": {
+    "@opentelemetry/api": "~1.9.1",
+    "@opentelemetry/context-async-hooks": "^2.12.1",
+    "@opentelemetry/sdk-trace-base": "^2.12.0",
+    "promisepilot": "workspace:*"
+  },
   "peerDependencies": {
     "@opentelemetry/api": "^1.9.0",
     "promisepilot": ">=0.2.0 <1"
@@ -75,11 +81,5 @@
   ],
   "engines": {
     "node": ">=20"
-  },
-  "devDependencies": {
-    "@opentelemetry/api": "~1.9.1",
-    "@opentelemetry/context-async-hooks": "^2.12.1",
-    "@opentelemetry/sdk-trace-base": "^2.12.0",
-    "promisepilot": "workspace:*"
   }
 }

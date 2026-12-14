@@ -44,9 +44,9 @@ await retry(({ signal }) => api.getUser(id, { signal }), { shouldRetry: retryOn.
 
 `otelObserver({ tracer?, tracerName? })`:
 
-| Option       | Default                                                                  |
-| ------------ | ------------------------------------------------------------------------ |
-| `tracer`     | `trace.getTracer(tracerName)` from the global provider, read once        |
+| Option       | Default                                                                        |
+| ------------ | ------------------------------------------------------------------------------ |
+| `tracer`     | `trace.getTracer(tracerName)` from the global provider, read once              |
 | `tracerName` | `'@promisepilot/otel'`, the name of that global tracer (ignored with `tracer`) |
 
 One observer can serve any number of primitives; operation ids are unique per process.
@@ -85,22 +85,22 @@ GET /users/:id                         (your server span)
 
 Every span and span event carries the event's attributes, flat and ready for queries:
 
-| Attribute                    | On                                | Value                                                         |
-| ---------------------------- | --------------------------------- | ------------------------------------------------------------- |
-| `promisepilot.source`        | every span and wait               | `retry`, `hedge`, `limiter`, `keyed_limiter`, `breaker`, `fetch` |
-| `promisepilot.name`          | every span and wait               | the observer's `name` option, if given                        |
-| `promisepilot.key`           | every span and wait (keyed)       | `keyAttribute(key)`, only if you give one                     |
-| `promisepilot.breaker.state` | operation (breaker)               | the breaker's state at the call                               |
-| `promisepilot.attempt`       | attempt span                      | 1-based attempt number                                        |
-| `promisepilot.attempts`      | operation span                    | attempts started                                              |
-| `promisepilot.wait.kind`     | wait event                        | `queue` or `backoff`                                          |
-| `promisepilot.duration_ms`   | spans and wait events             | measured duration                                             |
-| `promisepilot.outcome`       | spans                             | `success`, `error`, `aborted`, `timeout` or `rejected`        |
-| `error.type`                 | failed spans                      | the error's `name`, or a thrown `Response`'s status (`'503'`) |
-| `http.request.method`        | operation (fetch)                 | upper-case method                                             |
-| `server.address`             | operation (fetch)                 | host name (never the full URL)                                |
-| `server.port`                | operation (fetch)                 | port                                                          |
-| `http.response.status_code`  | spans (fetch)                     | status of the response, when one arrived                      |
+| Attribute                    | On                          | Value                                                            |
+| ---------------------------- | --------------------------- | ---------------------------------------------------------------- |
+| `promisepilot.source`        | every span and wait         | `retry`, `hedge`, `limiter`, `keyed_limiter`, `breaker`, `fetch` |
+| `promisepilot.name`          | every span and wait         | the observer's `name` option, if given                           |
+| `promisepilot.key`           | every span and wait (keyed) | `keyAttribute(key)`, only if you give one                        |
+| `promisepilot.breaker.state` | operation (breaker)         | the breaker's state at the call                                  |
+| `promisepilot.attempt`       | attempt span                | 1-based attempt number                                           |
+| `promisepilot.attempts`      | operation span              | attempts started                                                 |
+| `promisepilot.wait.kind`     | wait event                  | `queue` or `backoff`                                             |
+| `promisepilot.duration_ms`   | spans and wait events       | measured duration                                                |
+| `promisepilot.outcome`       | spans                       | `success`, `error`, `aborted`, `timeout` or `rejected`           |
+| `error.type`                 | failed spans                | the error's `name`, or a thrown `Response`'s status (`'503'`)    |
+| `http.request.method`        | operation (fetch)           | upper-case method                                                |
+| `server.address`             | operation (fetch)           | host name (never the full URL)                                   |
+| `server.port`                | operation (fetch)           | port                                                             |
+| `http.response.status_code`  | spans (fetch)               | status of the response, when one arrived                         |
 
 ## Attempt nesting via `around`
 

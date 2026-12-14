@@ -249,7 +249,10 @@ describe('otelObserver: attempt spans', () => {
     const { attributes, emit } = driver(obs, 21)
     emit('start', Date.now())
     for (const attempt of [1, 2]) {
-      obs.around({ id: 21, attempt, attributes: { ...attributes, [P + 'attempt']: attempt } }, () => 0)
+      obs.around(
+        { id: 21, attempt, attributes: { ...attributes, [P + 'attempt']: attempt } },
+        () => 0,
+      )
     }
     const t = Date.now() + 1
     emit('attempt', t, { [P + 'attempt']: 2, [P + 'outcome']: 'success' })

@@ -127,3 +127,29 @@
 - **Latency window**: the ring buffer of the latest `window` winner latencies (each from its own
   attempt's start to its success) a `hedged` function shares across its calls. Until it holds
   `window / 5` of them, the delay is `initial`.
+- **Workspace**: the pnpm workspace this repository is since stage 3: the core package
+  (`packages/promisepilot`) and the **scoped packages** (`@promisepilot/*`) in `packages/`,
+  versioned and released independently.
+- **Observer**: what an `observe*` function or `createFetch({ onEvent })` reports to: an `onEvent`
+  callback, optionally with an `around` hook that wraps every attempt. An **observed** primitive
+  or instance is the drop-in replacement an `observe*` function returns.
+- **Operation**: one observed call, from its `start` event to its single `finish` event, joined by
+  an `id`. Its **events** are `start`, `wait`, `attempt` and `finish`; all but `start` are
+  reported when what they describe ends, with its duration.
+- **Outcome**: how an operation or attempt ended: `success`, `error`, `aborted`, `timeout` or
+  `rejected` (refused without running: an open breaker or a cleared queue).
+- **Runner**: anything with `run(fn, { signal })`: a limiter, a keyed limiter's `get(key)`, a
+  distributed limiter's `get(key)`. `createFetch` takes one as `limiter`.
+- **Rate store**: a `RateStore`, shared state behind a **distributed limiter**. Its `take(key,
+  rule)` atomically records a start and resolves `0`, or records nothing and resolves the ms to
+  wait. `memoryRateStore` keeps it in memory, `redisStore` in Redis, Valkey or Upstash.
+- **Distributed limiter**: object created by `createDistributedLimiter` that limits how often tasks
+  start across every process sharing a rate store and key (a sliding window on the store's
+  clock). Per key, local callers wait in FIFO order and only the **head** asks the store.
+- **Fail open**: running a task when the rate store fails (`failOpen: true`), instead of rejecting
+  it with the store's error.
+- **Retryable response**: a response whose request method is in `retry.methods` and whose status
+  is in `retry.statuses`; `createFetch` retries it, cancelling its body, and resolves with the last
+  one when retries run out.
+- **Joined call**: in `createFetch` with `dedupe`, concurrent `GET`/`HEAD` calls with the same key
+  that share one underlying call; each caller gets its own clone of the response.

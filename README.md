@@ -285,9 +285,13 @@ const getUser = local.wrap((id: string) =>
 Per key, callers wait in a local FIFO queue and only the first one asks the store, so waiting
 callers cost one store request per key per process per wake-up, not one each. When the store fails,
 the caller rejects with the store's error; with `failOpen: true` the task runs anyway (whether an
-outage may exceed a third-party quota is your call). The Redis store lives in
-[`@promisepilot/redis`](https://www.npmjs.com/package/@promisepilot/redis) (Redis, Valkey,
-Upstash); `memoryRateStore()` is an in-memory store for tests and single-process use.
+outage may exceed a third-party quota is your call). `memoryRateStore()` is an in-memory store for
+tests and single-process use.
+
+The Redis store is [`@promisepilot/redis`](https://github.com/nightlightmare/promisepilot/tree/main/packages/redis#readme):
+`redisStore(client)` takes an ioredis (or iovalkey), node-redis or `@upstash/redis` client, so it
+runs on Redis, Valkey and Upstash, including edge runtimes; its README covers each client, Redis
+Cluster and memory use.
 
 ## Async debounce that understands promises
 

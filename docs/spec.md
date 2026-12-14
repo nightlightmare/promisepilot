@@ -575,7 +575,7 @@ The real `exports` keep the nested `import`/`require` layout with separate `.d.t
 
 | Package | Exports | Peers |
 |---|---|---|
-| `@promisepilot/redis` | `redisStore` | `promisepilot >=0.N.0 <1` |
+| `@promisepilot/redis` | `redisStore` | `promisepilot >=0.2.0 <1` |
 | `@promisepilot/otel` | `otelObserver` | `promisepilot`, `@opentelemetry/api ^1.9.0` |
 | `@promisepilot/react` | `useDebouncedAsync`, `useLatestAsync` | `promisepilot`, `react >=18` |
 
@@ -874,8 +874,8 @@ main example (ADR 32).
 
 #### Distributed rate limit (`promisepilot/distributed`, `@promisepilot/redis`)
 
-API in §4 (ADR 33, ADR 34). **`promisepilot/distributed` is implemented**; `@promisepilot/redis`
-is a separate slice.
+API in §4 (ADR 33, ADR 34). **`promisepilot/distributed` and `@promisepilot/redis` are
+implemented.**
 
 - `RateStore.take(key, { limit, interval })` atomically records a start and resolves `0`, or
   records nothing and resolves the ms to wait. The limit is the sliding window of the local
@@ -894,9 +894,13 @@ is a separate slice.
 - `@promisepilot/redis`: `redisStore(client)` for ioredis/iovalkey, node-redis v4/v5 and
   `@upstash/redis` (detected by shape; no runtime dependencies). One sorted set per key, a Lua
   sliding-window log on server `TIME`, `EVALSHA` with a precomputed SHA-1 and `EVAL` on
-  `NOSCRIPT`. Redis ≥ 7, Valkey ≥ 7.2, Upstash. No `@promisepilot/upstash` package.
+  `NOSCRIPT`. Redis ≥ 7, Valkey ≥ 7.2, Upstash. No `@promisepilot/upstash` package. ioredis is
+  called with positional `evalsha`/`eval` (no `defineCommand` on the user's client); times are in
+  µs, members are `<µs>:<count>`; the wait is for the start `limit` places from the newest. Peer
+  `promisepilot >=0.2.0 <1`. Integration tests (`test:integration`) run with `REDIS_URL`,
+  `VALKEY_URL`, `SRH_URL`/`SRH_TOKEN` and, optionally, `UPSTASH_REDIS_REST_URL`/`_TOKEN`.
 - Budgets: `createDistributedLimiter` ≤ 0.7 kB; `memoryRateStore` ≤ 0.35 kB; `./distributed`
-  whole ≤ 0.9 kB; `redisStore` ≤ 0.8 kB. Measured: 0.69 kB, 0.24 kB and 0.87 kB.
+  whole ≤ 0.9 kB; `redisStore` ≤ 0.8 kB. Measured: 0.69 kB, 0.24 kB, 0.87 kB and 0.52 kB.
 
 #### OpenTelemetry (`@promisepilot/otel`)
 

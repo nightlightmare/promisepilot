@@ -33,7 +33,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(node -p "require('./package.json').version")
+          version=$(node -p "require('./packages/promisepilot/package.json').version")
           echo "version=$version" >> "$GITHUB_OUTPUT"
           # A version staged by the earlier flow is not on npm until approved, but its GitHub release exists.
           if npm view "promisepilot@$version" version >/dev/null 2>&1 || gh release view "v$version" >/dev/null 2>&1; then
@@ -47,9 +47,11 @@ jobs:
       - if: steps.version.outputs.publish == 'true'
         run: pnpm install --frozen-lockfile
       - if: steps.version.outputs.publish == 'true'
-        run: pnpm build
-      # npm, not pnpm: npm handles the OIDC token exchange.
+        run: pnpm --filter promisepilot build
+      # npm, not pnpm: npm handles the OIDC token exchange. Its prepack copies README.md and LICENSE.
+      # Until scripts/release.mjs lands (ADR 29), this publishes the core alone.
       - if: steps.version.outputs.publish == 'true'
+        working-directory: packages/promisepilot
         run: npm publish
       - name: Tag and create the GitHub release
         if: steps.version.outputs.publish == 'true'
@@ -59,5 +61,5 @@ jobs:
         run: |
           # The CHANGELOG.md section of this version, without its heading.
           awk -v v="$VERSION" '$0 == "## " v { found = 1; next } /^## / && found { exit } found' \
-            CHANGELOG.md > notes.md
+            packages/promisepilot/CHANGELOG.md > notes.md
           gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md

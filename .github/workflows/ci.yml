@@ -79,12 +79,14 @@ jobs:
         run: |
           node packages/promisepilot/scripts/smoke.mjs
           node packages/otel/scripts/smoke.mjs
+          node packages/redis/scripts/smoke.mjs
       - if: matrix.runtime == 'bun'
         uses: oven-sh/setup-bun@v2
       - if: matrix.runtime == 'bun'
         run: |
           bun packages/promisepilot/scripts/smoke.mjs
           bun packages/otel/scripts/smoke.mjs
+          bun packages/redis/scripts/smoke.mjs
       - if: matrix.runtime == 'deno'
         uses: denoland/setup-deno@v2
       - if: matrix.runtime == 'deno'
@@ -92,6 +94,54 @@ jobs:
         run: |
           deno run --allow-read packages/promisepilot/scripts/smoke.mjs
           deno run --allow-read --allow-env packages/otel/scripts/smoke.mjs
+          deno run --allow-read packages/redis/scripts/smoke.mjs
+
+  # @promisepilot/redis against real servers: the RateStore contract suite, the script's log and
+  # the concurrency test with ioredis and node-redis on Redis 7 and Valkey 8, and @upstash/redis
+  # on the Upstash REST emulator (in front of the Redis service). A live Upstash database runs
+  # too when its secrets are set; without them that part is skipped.
+  redis:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+      valkey:
+        image: valkey/valkey:8
+        ports: ['6380:6379']
+        options: --health-cmd "valkey-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+      srh:
+        image: hiett/serverless-redis-http:latest
+        ports: ['8079:80']
+        env:
+          SRH_MODE: env
+          SRH_TOKEN: example_token
+          SRH_CONNECTION_STRING: redis://redis:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The emulator has no health check of its own; wait until it answers.
+      - run: |
+          for i in $(seq 30); do
+            curl -sf -H 'Authorization: Bearer example_token' -H 'Content-Type: application/json' \
+              -d '["PING"]' http://localhost:8079/ && exit 0
+            sleep 1
+          done
+          exit 1
+      - run: pnpm --filter @promisepilot/redis test:integration
+        env:
+          REDIS_URL: redis://localhost:6379
+          VALKEY_URL: redis://localhost:6380
+          SRH_URL: http://localhost:8079
+          SRH_TOKEN: example_token
+          UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
 
   # The README coverage badge reads coverage.json from the `badges` branch through shields.io.
   # Only this job can write, and it runs no repo code: it force-pushes a one-commit branch.

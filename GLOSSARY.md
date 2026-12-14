@@ -138,6 +138,12 @@
   reported when what they describe ends, with its duration.
 - **Outcome**: how an operation or attempt ended: `success`, `error`, `aborted`, `timeout` or
   `rejected` (refused without running: an open breaker or a cleared queue).
+- **Wait (event)**: time an operation spent not running: a `queue` wait from a limiter's `run` to
+  the start of the task, or a `backoff` wait from retry's `onRetry` to the next attempt. Waits of
+  0 ms and waits cut by an abort are not reported.
+- **Cut attempt**: an attempt still running when the observer learns it is over (its operation
+  settled, or retry moved on after `attemptTimeout`): it ends then, with its aborted signal's
+  reason or the operation's error, and its late result is ignored.
 - **Runner**: anything with `run(fn, { signal })`: a limiter, a keyed limiter's `get(key)`, a
   distributed limiter's `get(key)`. `createFetch` takes one as `limiter`.
 - **Rate store**: a `RateStore`, shared state behind a **distributed limiter**. Its `take(key,

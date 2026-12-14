@@ -256,6 +256,57 @@ const checkTesting = async (m) => {
   assert.deepEqual(log, [20, 25, 125])
   await assert.rejects(clock.advance(-1), RangeError)
 }
+const brokenObserver = () => {
+  throw new Error('observer')
+}
+const checkObserve = async (m) => {
+  // The primitives come from the root entry: `./observe` exports only the observers.
+  const core = await import(new URL('../dist/index.js', import.meta.url).href)
+  const events = []
+  const onEvent = (e) => events.push(e)
+  const kinds = () => events.map((e) => `${e.type}:${e.attributes['promisepilot.outcome'] ?? ''}`)
+  const value = await m.observeRetry(onEvent, { name: 'smoke' })(
+    async ({ attempt }) => {
+      if (attempt < 2) throw new Error('flaky')
+      return 'ok'
+    },
+    { minDelay: 2, jitter: 'none' },
+  )
+  assert.equal(value, 'ok')
+  assert.deepEqual(kinds(), [
+    'start:',
+    'attempt:error',
+    'wait:',
+    'attempt:success',
+    'finish:success',
+  ])
+  assert.equal(events[0].attributes['promisepilot.name'], 'smoke')
+  assert.equal(events[2].attributes['promisepilot.wait.kind'], 'backoff')
+  assert.equal(new Set(events.map((e) => e.id)).size, 1)
+  events.length = 0
+  assert.equal(await m.observeHedge(onEvent)(async () => 1, { delay: 5 }), 1)
+  const limiter = m.observeLimiter(core.createLimiter({ concurrency: 1 }), onEvent)
+  assert.equal(await limiter.wrap(async (x) => x + 1)(1), 2)
+  assert.equal(limiter.size, 0)
+  const keyed = m.observeKeyedLimiter(core.createKeyedLimiter(), onEvent, {
+    keyAttribute: (k) => k,
+  })
+  assert.equal(await keyed.get('a').run(async () => 'k'), 'k')
+  assert.equal(events.at(-1).attributes['promisepilot.key'], 'a')
+  const breaker = m.observeBreaker(core.createBreaker({ failureThreshold: 1 }), {
+    onEvent,
+    around: (_info, fn) => fn(),
+  })
+  await assert.rejects(breaker.run(() => Promise.reject(new Error('down'))))
+  await assert.rejects(
+    breaker.run(async () => 1),
+    core.BreakerOpenError,
+  )
+  assert.equal(breaker.state, 'open')
+  assert.deepEqual(kinds().slice(-2), ['start:', 'finish:rejected'])
+  // A throwing onEvent changes nothing.
+  assert.equal(await m.observeLimiter(core.createLimiter(), brokenObserver).run(async () => 3), 3)
+}
 const checks = {
   '.': async (m) => {
     await checkRetry(m)
@@ -277,6 +328,7 @@ const checks = {
   './batch': checkBatch,
   './hedge': checkHedge,
   './testing': checkTesting,
+  './observe': checkObserve,
 }
 
 for (const [subpath, target] of Object.entries(pkg.exports)) {

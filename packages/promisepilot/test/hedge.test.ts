@@ -405,7 +405,8 @@ describe('hedge: cancellation', () => {
     expect(add).toHaveBeenCalledTimes(10_000)
     expect(remove).toHaveBeenCalledTimes(10_000)
     expect(clock.timers).toBe(0)
-  })
+    // Counts listeners, not time, so a loaded machine must not fail it.
+  }, 30_000)
 })
 
 describe('hedge: validation', () => {

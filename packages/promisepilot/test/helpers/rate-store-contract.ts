@@ -90,13 +90,13 @@ export function rateStoreContract(
       expect(await store.take(key, rule)).toBe(0) // t = 0
       await sleep(60)
       expect(await store.take(key, rule)).toBe(0) // t = 60
-      await sleep(40)
-      // t = 100: the first start has expired, the second has not.
+      // 10 ms past the first start's expiry: a real server's clock and timers are not exact.
+      await sleep(50)
+      // t = 110: the first start has expired, the second (t = 60) has not.
       expect(await store.take(key, rule)).toBe(0)
       const wait = await store.take(key, rule)
       expect(wait).toBeGreaterThan(0)
-      // A real server rounds the wait up to whole ms, and a timer may fire just before its tick.
-      expect(wait).toBeLessThanOrEqual(61)
+      expect(wait).toBeLessThanOrEqual(60)
     })
 
     it.runIf(exact)('slides the window exactly', async () => {

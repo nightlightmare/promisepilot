@@ -22,6 +22,8 @@ Works in Node 20+, Bun, Deno, browsers and Workers. ESM and CommonJS, fully type
 > limit with a sliding window or a token bucket, priorities) with `mapLimit`, the timing helpers (`debounceAsync`, `throttleAsync`,
 > `latest`, `dedupe`), a circuit breaker (`createBreaker`), DataLoader-like batching (`batch`),
 > hedged requests (`hedge`, `hedged`), observers for logs and traces (`promisepilot/observe`) and a manual clock for tests (`promisepilot/testing`).
+> hedged requests (`hedge`, `hedged`), a distributed rate limiter (`promisepilot/distributed`) and a
+> manual clock for tests (`promisepilot/testing`).
 
 ## Why
 
@@ -166,6 +168,51 @@ import { mapLimit } from 'promisepilot/limiter'
 
 const users = await mapLimit(ids, 5, (id, index, signal) => api.getUser(id, { signal }))
 ```
+
+## Distributed rate limits
+
+When several processes call one API, a per-process rate limit multiplies by the number of
+processes. `createDistributedLimiter` keeps the count in a shared **rate store**, so the limit
+holds across all of them:
+
+```ts
+import { createDistributedLimiter } from 'promisepilot/distributed'
+import { redisStore } from '@promisepilot/redis'
+
+// At most 100 requests per minute per API key, across every process sharing this Redis.
+const quota = createDistributedLimiter({
+  store: redisStore(redis),
+  limit: 100,
+  interval: 60_000,
+})
+
+const call = (apiKey: string, path: string, signal?: AbortSignal) =>
+  quota.run(apiKey, (signal) => fetch(`${base}${path}`, { signal }), { signal })
+```
+
+The limit is a sliding window, like `rate: { limit, interval }` locally: at most `limit` starts in
+any `interval` ms for a key, counted by the store's own clock (Redis server time), so machines with
+skewed clocks agree. For one limit for everything, use one constant key (`quota.run('global', fn)`).
+`get(key)` returns a `Runner` bound to the key, to pass wherever a limiter is taken.
+
+It limits the rate only. For "10 per second across the cluster, 4 at once per process", nest it
+inside a local `createLimiter`:
+
+```ts
+import { createLimiter } from 'promisepilot/limiter'
+
+const local = createLimiter({ concurrency: 4 })
+const getUser = local.wrap((id: string) =>
+  quota.run('users-api', (signal) => api.getUser(id, { signal })),
+)
+```
+
+Per key, callers wait in a local FIFO queue and only the first one asks the store, so waiting
+callers cost one store request per key per process per wake-up, not one each. When the store fails,
+the caller rejects with the store's error; with `failOpen: true` the task runs anyway (whether an
+outage may exceed a third-party quota is your call). The Redis store lives in
+[`@promisepilot/redis`](https://www.npmjs.com/package/@promisepilot/redis) (Redis, Valkey,
+Upstash); `memoryRateStore()` is an in-memory store for tests and single-process use.
 
 ## Async debounce that understands promises
 
@@ -729,6 +776,57 @@ and every other member, getters included, is the instance's own. `observeKeyedLi
   emit `start` and `finish` only.
 - An attempt still running when its operation settles (a running limiter task whose signal aborts,
   a hedge loser) ends with it; its late result is ignored.
+
+### `promisepilot/distributed`
+
+Exports `createDistributedLimiter`, `memoryRateStore`, `AbortError` and the `DistributedLimiter`,
+`DistributedLimiterOptions`, `RateRule`, `RateStore`, `Runner` and `Clock` types. Not re-exported
+from `promisepilot`.
+
+#### `createDistributedLimiter(opts)`
+
+| Option     | Default                       | Meaning                                                                   |
+| ---------- | ----------------------------- | ------------------------------------------------------------------------- |
+| `store`    | required                      | The `RateStore` every process shares.                                     |
+| `limit`    | required                      | Starts per window per key (integer ≥ 1).                                  |
+| `interval` | required                      | Window length in ms (finite, > 0).                                        |
+| `prefix`   | `'promisepilot:'`             | Prepended to every key in the store.                                      |
+| `failOpen` | `false`                       | Run tasks when the store fails, instead of rejecting with its error.      |
+| `clock`    | `Date.now`, the global timers | Timers for the waits the store returns, for tests (the store keeps time). |
+
+Invalid `limit` or `interval` throw `RangeError` from `createDistributedLimiter()`. The returned
+limiter has:
+
+- `run(key, fn, { signal }?)`: waits until the store records a start for `prefix + key`, then calls
+  `fn(signal)` and settles with its result. `fn` gets `signal`, or one that never aborts.
+- `get(key)`: a `Runner` (`{ run(fn, { signal }?) }`) bound to `key`.
+
+Waiting:
+
+- Per key, callers wait in FIFO order; only the first (the **head**) calls `store.take`. `0` starts
+  the head's task and the next caller asks at once; a wait of `w` ms sets one timer, then the head
+  asks again. No jitter.
+- Nothing is kept for a key nobody waits for: no timer, no queue. An idle limiter holds no timer.
+- An already aborted `signal` rejects with `AbortError` without touching the store. A later abort
+  while waiting rejects at once and leaves the queue; if the head aborts while its `take` is in
+  flight and the store records a start, that start goes to the next caller (or is lost if there is
+  none, which errs on the side of the remote quota). Once `fn` has been called, the abort is up to
+  `fn` and its signal. Each waiting caller has one `abort` listener, removed when it leaves the
+  queue.
+- A store error rejects the head with that error, or runs it with `failOpen: true`; the next caller
+  then asks the store again.
+
+#### `memoryRateStore({ clock }?)`
+
+A `RateStore` in memory: the sliding window of `{ limit, interval }` per key on `clock` (default:
+`Date.now`). For tests (with `createManualClock`) and single-process use. Keys whose last start
+expired are dropped by a sweep on `take`, at most once per `interval`; no timer runs.
+
+#### `RateStore`
+
+To write your own store, implement `take(key, { limit, interval }): Promise<number>`: atomically,
+when fewer than `limit` starts were recorded for `key` in the last `interval` ms, record one and
+resolve `0`; otherwise record nothing and resolve the ms until a start may happen.
 
 ## Testing your code
 

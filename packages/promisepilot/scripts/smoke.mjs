@@ -239,6 +239,37 @@ const checkHedge = async (m) => {
   assert.deepEqual(await Promise.all([get(1), get(2)]), [2, 4])
   assert.throws(() => m.hedged(async () => 1, { delay: 1, maxHedges: -1 }), RangeError)
 }
+const checkDistributed = async (m) => {
+  // Two limiters (two "processes") share one store: 2 starts per 30 ms on a key between them.
+  const store = m.memoryRateStore()
+  const opts = { store, limit: 2, interval: 30 }
+  const [a, b] = [m.createDistributedLimiter(opts), m.createDistributedLimiter(opts)]
+  const begin = Date.now()
+  const at = await Promise.all(
+    [a, b, a].map((l) =>
+      l.run('k', async (signal) => {
+        assert.ok(signal instanceof AbortSignal)
+        return Date.now() - begin
+      }),
+    ),
+  )
+  assert.ok(at[0] < 20 && at[1] < 20, 'two starts at once')
+  assert.ok(at[2] >= 25, 'the third start waits for the window')
+  assert.equal(await a.get('other').run(async () => 'ok'), 'ok')
+  await assert.rejects(
+    a.run('k', async () => 1, { signal: AbortSignal.abort() }),
+    m.AbortError,
+  )
+  const down = new Error('down')
+  const failing = { take: () => Promise.reject(down) }
+  await assert.rejects(
+    m.createDistributedLimiter({ store: failing, limit: 1, interval: 1 }).run('k', async () => 1),
+    (error) => error === down,
+  )
+  const open = m.createDistributedLimiter({ store: failing, limit: 1, interval: 1, failOpen: true })
+  assert.equal(await open.run('k', async () => 'open'), 'open')
+  assert.throws(() => m.createDistributedLimiter({ store, limit: 0, interval: 1 }), RangeError)
+}
 const checkTesting = async (m) => {
   const clock = m.createManualClock({ now: 10 })
   const log = []
@@ -327,6 +358,7 @@ const checks = {
   './breaker': checkBreaker,
   './batch': checkBatch,
   './hedge': checkHedge,
+  './distributed': checkDistributed,
   './testing': checkTesting,
   './observe': checkObserve,
 }

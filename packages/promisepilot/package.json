@@ -12,6 +12,8 @@
     "concurrency",
     "dataloader",
     "debounce",
+    "distributed",
+    "distributed-rate-limit",
     "exponential-backoff",
     "hedge",
     "hedged-requests",
@@ -110,6 +112,16 @@
       "require": {
         "types": "./dist/hedge.d.cts",
         "default": "./dist/hedge.cjs"
+      }
+    },
+    "./distributed": {
+      "import": {
+        "types": "./dist/distributed.d.ts",
+        "default": "./dist/distributed.js"
+      },
+      "require": {
+        "types": "./dist/distributed.d.cts",
+        "default": "./dist/distributed.cjs"
       }
     },
     "./testing": {
@@ -294,6 +306,26 @@
       "path": "dist/testing.js",
       "gzip": true,
       "limit": "0.5 kB"
+    },
+    {
+      "name": "./distributed: createDistributedLimiter()",
+      "path": "dist/distributed.js",
+      "import": "{ createDistributedLimiter }",
+      "gzip": true,
+      "limit": "0.7 kB"
+    },
+    {
+      "name": "./distributed: memoryRateStore()",
+      "path": "dist/distributed.js",
+      "import": "{ memoryRateStore }",
+      "gzip": true,
+      "limit": "0.35 kB"
+    },
+    {
+      "name": "./distributed (whole subpath)",
+      "path": "dist/distributed.js",
+      "gzip": true,
+      "limit": "0.9 kB"
     }
   ],
   "engines": {

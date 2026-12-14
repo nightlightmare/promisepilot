@@ -54,9 +54,15 @@ describe('createFetch: properties', () => {
   it('attempts at most retries + 1 times, cancels every retried body and settles as ADR 32', async () => {
     await fc.assert(
       fc.asyncProperty(
-        fc.array(fc.oneof(fc.constantFrom(200, 404, 408, 429, 500, 503), fc.constantFrom<Step>('net', 'timeout')), {
-          maxLength: 5,
-        }),
+        fc.array(
+          fc.oneof(
+            fc.constantFrom(200, 404, 408, 429, 500, 503),
+            fc.constantFrom<Step>('net', 'timeout'),
+          ),
+          {
+            maxLength: 5,
+          },
+        ),
         fc.constantFrom('GET', 'PUT', 'POST'),
         fc.integer({ min: 0, max: 4 }),
         async (steps, method, retries) => {
@@ -114,7 +120,11 @@ describe('createFetch: reliability', () => {
     const clock = createInstantClock()
     const f = scripted([])
     const plain = createFetch({ fetch: f.fetch, timeout: 1000 })
-    const limited = createFetch({ fetch: f.fetch, clock, limiter: createLimiter({ concurrency: 4 }) })
+    const limited = createFetch({
+      fetch: f.fetch,
+      clock,
+      limiter: createLimiter({ concurrency: 4 }),
+    })
     const joined = createFetch({ fetch: f.fetch, clock, dedupe: true })
     const all: Promise<Response>[] = []
     for (let i = 0; i < 10_000; i++) {

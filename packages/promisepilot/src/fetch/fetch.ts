@@ -3,7 +3,7 @@ import { RetryError, toAbortError } from '../core/errors'
 import type { Runner } from '../core/runner'
 import { anySignal, onAbort } from '../core/signals'
 import { operation, type Observer } from '../observe/emit'
-import { retryOn } from '../retry/predicates'
+import { network } from '../retry/predicates'
 import { retry, type RetryOptions } from '../retry/retry'
 import { guard } from '../timeout'
 
@@ -53,7 +53,6 @@ export interface FetchOptions {
 
 const METHODS = ['GET', 'HEAD', 'OPTIONS', 'TRACE', 'PUT', 'DELETE']
 const STATUSES = [408, 425, 429, 500, 502, 503, 504]
-const network = retryOn.network()
 const noop = () => {}
 
 // Cancels the body of a response nobody reads, so it does not hold a connection.
@@ -65,15 +64,11 @@ const status = (x: unknown) => {
   return typeof s == 'number' ? { 'http.response.status_code': s } : undefined
 }
 
-interface Caller {
-  ok(res: Response): void
-  no(error: unknown): void
-}
+// A caller waiting on a shared call: gets a response, or `undefined` and the error.
+type Caller = (res: Response | undefined, error?: unknown) => void
 
-interface Join {
-  callers: Set<Caller>
-  controller: AbortController
-}
+// The callers of a shared call, and the controller that aborts it.
+type Join = [Set<Caller>, AbortController]
 
 /**
  * Returns a function with `fetch`'s signature that applies, in this order: `dedupe` (off by
@@ -126,7 +121,10 @@ export function createFetch(opts: FetchOptions = {}): Fetch {
     const attempt = (s: AbortSignal) =>
       guard(
         async (t) => {
-          const res = await f(req ? req.clone() : input, { ...init, signal: anySignal(signal, t).signal })
+          const res = await f(req ? req.clone() : input, {
+            ...init,
+            signal: anySignal(signal, t).signal,
+          })
           if (shouldRetry ? !res.ok : statuses.includes(res.status)) throw (last = res)
           return res
         },
@@ -137,14 +135,11 @@ export function createFetch(opts: FetchOptions = {}): Fetch {
     const run = () =>
       retry<Response>(
         ({ attempt: n, signal: s }) => {
-          if (paused !== undefined) op!.wait('backoff', paused)
+          if (n > 1) op?.wait('backoff', paused)
           const queued = op?.now()
           const go = (s: AbortSignal) => {
-            if (op) {
-              op.wait('queue', queued)
-              return op.attempt(() => attempt(s), s, n)
-            }
-            return attempt(s)
+            op?.wait('queue', queued)
+            return op ? op.attempt(() => attempt(s), s, n) : attempt(s)
           }
           return runner ? runner.run(go, { signal: s }) : go(s)
         },
@@ -156,10 +151,8 @@ export function createFetch(opts: FetchOptions = {}): Fetch {
           signal: signal!,
           shouldRetry: shouldRetry ?? ((e) => e === last || network(e)),
           onRetry(e, ctx) {
-            if (op) {
-              op.cut(e)
-              paused = op.now()
-            }
+            op?.cut(e)
+            paused = op?.now()
             r!.onRetry?.(e, ctx)
             if (e === last) drop(last)
           },
@@ -181,7 +174,7 @@ export function createFetch(opts: FetchOptions = {}): Fetch {
       url: new URL(req?.url ?? new Request(input).url),
       headers: new Headers(init.headers ?? req?.headers),
     }
-    const signal = init.signal ?? req?.signal
+    const signal = init.signal || req?.signal
     if (!dedupe || !/^(GET|HEAD)$/.test(meta.method) || init.body != null || req?.body) {
       return call(input, init, req, meta, signal)
     }
@@ -189,49 +182,34 @@ export function createFetch(opts: FetchOptions = {}): Fetch {
     const k = key ? key(meta) : JSON.stringify([meta.method, meta.url.href, [...meta.headers]])
     let join = joins.get(k)
     if (!join) {
-      const j: Join = (join = { callers: new Set(), controller: new AbortController() })
-      const done = () => {
-        if (joins.get(k) == j) joins.delete(k)
-        const callers = [...j.callers]
-        j.callers.clear()
-        return callers
-      }
+      const j: Join = (join = [new Set(), new AbortController()])
       joins.set(k, j)
-      call(input, init, req, meta, j.controller.signal).then(
-        (res) => {
-          const callers = done()
-          // Every caller but the last gets a clone; the last gets the response itself.
-          if (!callers.length) drop(res)
-          callers.forEach((c, i) => c.ok(i < callers.length - 1 ? res.clone() : res))
-        },
-        (error: unknown) => {
-          for (const c of done()) c.no(error)
-        },
-      )
-    }
-    const j = join
-    return new Promise<Response>((resolve, reject) => {
-      const caller: Caller = {
-        ok(res) {
-          off()
-          resolve(res)
-        },
-        no(error) {
-          off()
-          reject(error)
-        },
+      const end = (res?: Response, error?: unknown) => {
+        if (joins.get(k) == j) joins.delete(k)
+        const callers = [...j[0]]
+        if (res && !callers.length) drop(res)
+        // Every caller but the last gets a clone; the last gets the response itself.
+        callers.forEach((c, i) => c(res && (i < callers.length - 1 ? res.clone() : res), error))
       }
-      const off = onAbort(signal ?? undefined, () => {
-        j.callers.delete(caller)
+      call(input, init, req, meta, j[1].signal).then(end, (error: unknown) => end(undefined, error))
+    }
+    const [callers, controller] = join
+    return new Promise<Response>((resolve, reject) => {
+      const caller: Caller = (res, error) => {
+        off()
+        if (res) resolve(res)
+        else reject(error)
+      }
+      const off = onAbort(signal, () => {
+        callers.delete(caller)
         reject(toAbortError(signal!))
-        // The shared call aborts when its last caller has.
-        // A join with callers is always the one in `joins`.
-        if (!j.callers.size) {
+        // The shared call aborts when its last caller has; until then it is the one in `joins`.
+        if (!callers.size) {
           joins.delete(k)
-          j.controller.abort(signal!.reason)
+          controller.abort(signal!.reason)
         }
       })
-      j.callers.add(caller)
+      callers.add(caller)
     })
   }
 }

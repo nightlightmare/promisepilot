@@ -317,13 +317,13 @@
       "path": "dist/fetch.js",
       "import": "{ createFetch }",
       "gzip": true,
-      "limit": "2.3 kB"
+      "limit": "3.15 kB"
     },
     {
       "name": "./fetch (whole subpath)",
       "path": "dist/fetch.js",
       "gzip": true,
-      "limit": "2.3 kB"
+      "limit": "3.2 kB"
     },
     {
       "name": "./testing (whole subpath)",

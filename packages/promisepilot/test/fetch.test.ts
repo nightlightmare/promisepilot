@@ -16,7 +16,7 @@ import { createTestClock, flush, settle } from './helpers/clock'
 import { deferred, type Deferred } from './helpers/deferred'
 
 /** A response whose body records whether it was cancelled. */
-const reply = (status: number, headers?: HeadersInit, text = `s${status}`) => {
+const reply = (status: number, headers: HeadersInit = {}, text = `s${status}`) => {
   const state = { cancelled: false }
   const body = new ReadableStream<Uint8Array>({
     start(c) {
@@ -569,7 +569,7 @@ describe('createFetch: dedupe', () => {
     expect(ps.map((p) => p.error)).toEqual([expect.any(TypeError), expect.any(TypeError)])
   })
 
-  it("rejects only the caller that aborts; the shared call aborts with the last one", async () => {
+  it('rejects only the caller that aborts; the shared call aborts with the last one', async () => {
     const { wrapped, calls } = setup(['hang', 200], { dedupe: true })
     const ca = new AbortController()
     const cb = new AbortController()
@@ -675,7 +675,11 @@ describe('createFetch: events', () => {
 
   it('reports a queue wait, a failed finish and around', async () => {
     const limiter = createLimiter({ concurrency: 1 })
-    const around = vi.fn(<T>(_: unknown, fn: () => T) => fn())
+    let wrappedAttempts = 0
+    const around = <T>(_: unknown, fn: () => T): T => {
+      wrappedAttempts++
+      return fn()
+    }
     const events: PilotEvent[] = []
     const clock = createTestClock()
     const f = fake('hang', 'net')
@@ -705,7 +709,7 @@ describe('createFetch: events', () => {
       'error.type': 'TypeError',
     })
     expect(second[3]!.attributes).not.toHaveProperty('http.response.status_code')
-    expect(around).toHaveBeenCalledTimes(2)
+    expect(wrappedAttempts).toBe(2)
   })
 
   it('ends an attempt cut by attemptTimeout at the retry', async () => {
@@ -741,9 +745,7 @@ describe('createFetch: entry point and types', () => {
     expectTypeOf<typeof fetch>().toExtend<Fetch>()
     expectTypeOf<RequestMeta>().toEqualTypeOf<{ method: string; url: URL; headers: Headers }>()
     const opts: Omit<RetryOptions, 'signal'> = { retries: 1, totalTimeout: 5, jitter: 'none' }
-    expectTypeOf({ ...opts, methods: ['POST'], statuses: [404] }).toExtend<
-      FetchOptions['retry']
-    >()
+    expectTypeOf({ ...opts, methods: ['POST'], statuses: [404] }).toExtend<FetchOptions['retry']>()
     expectTypeOf<false>().toExtend<FetchOptions['retry']>()
     expectTypeOf<{ signal: AbortSignal }>().not.toExtend<FetchOptions['retry']>()
     expectTypeOf<Limiter>().toExtend<Runner>()
@@ -754,4 +756,3 @@ describe('createFetch: entry point and types', () => {
     expectTypeOf<{ key: (m: RequestMeta) => string }>().toExtend<FetchOptions['dedupe']>()
   })
 })
-

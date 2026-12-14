@@ -10,6 +10,7 @@ export default defineConfig({
     batch: 'src/batch/index.ts',
     hedge: 'src/hedge/index.ts',
     testing: 'src/testing/index.ts',
+    observe: 'src/observe/index.ts',
   },
   format: ['esm', 'cjs'],
   dts: true,

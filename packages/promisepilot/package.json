@@ -122,6 +122,16 @@
         "default": "./dist/testing.cjs"
       }
     },
+    "./observe": {
+      "import": {
+        "types": "./dist/observe.d.ts",
+        "default": "./dist/observe.js"
+      },
+      "require": {
+        "types": "./dist/observe.d.cts",
+        "default": "./dist/observe.cjs"
+      }
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -258,6 +268,26 @@
       "path": "dist/hedge.js",
       "gzip": true,
       "limit": "0.9 kB"
+    },
+    {
+      "name": "./observe: observeLimiter()",
+      "path": "dist/observe.js",
+      "import": "{ observeLimiter }",
+      "gzip": true,
+      "limit": "0.45 kB"
+    },
+    {
+      "name": "./observe: observeRetry() (with retry)",
+      "path": "dist/observe.js",
+      "import": "{ observeRetry }",
+      "gzip": true,
+      "limit": "1.6 kB"
+    },
+    {
+      "name": "./observe (whole subpath)",
+      "path": "dist/observe.js",
+      "gzip": true,
+      "limit": "2.3 kB"
     },
     {
       "name": "./testing (whole subpath)",

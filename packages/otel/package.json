@@ -1,6 +1,6 @@
 {
   "name": "@promisepilot/otel",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "OpenTelemetry spans for promisepilot: one span per operation, one child span per attempt.",
   "keywords": [
     "circuit-breaker",

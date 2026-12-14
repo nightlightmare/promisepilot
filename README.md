@@ -1,10 +1,14 @@
 # 🧭 promisepilot
 
 [![npm](https://img.shields.io/npm/v/promisepilot)](https://www.npmjs.com/package/promisepilot)
+[![downloads](https://img.shields.io/npm/dm/promisepilot)](https://www.npmjs.com/package/promisepilot)
+[![GitHub stars](https://img.shields.io/github/stars/nightlightmare/promisepilot)](https://github.com/nightlightmare/promisepilot/stargazers)
 [![bundle size](https://img.shields.io/bundlejs/size/promisepilot)](https://bundlejs.com/?q=promisepilot)
 [![CI](https://github.com/nightlightmare/promisepilot/actions/workflows/ci.yml/badge.svg)](https://github.com/nightlightmare/promisepilot/actions/workflows/ci.yml)
-[![license](https://img.shields.io/npm/l/promisepilot)](./LICENSE)
-![zero deps](https://img.shields.io/badge/dependencies-0-brightgreen)
+[![coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fnightlightmare%2Fpromisepilot%2Fbadges%2Fcoverage.json)](https://github.com/nightlightmare/promisepilot/actions/workflows/ci.yml)
+[![provenance](https://img.shields.io/badge/npm-provenance-blue)](https://www.npmjs.com/package/promisepilot#provenance)
+[![zero deps](https://img.shields.io/badge/dependencies-0-brightgreen)](https://www.npmjs.com/package/promisepilot?activeTab=dependencies)
+[![license](https://img.shields.io/npm/l/promisepilot)](https://github.com/nightlightmare/promisepilot/blob/main/LICENSE)
 
 **Retry, rate limiting, concurrency, async debounce and timeouts with one coherent API built around `AbortSignal`.** Zero dependencies, under 6.5 kB min+gzip, runs everywhere.
 

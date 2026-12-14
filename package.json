@@ -140,8 +140,7 @@
     "smoke": "node scripts/smoke.mjs",
     "size": "size-limit",
     "check:publish": "publint && attw --pack . --profile node16",
-    "changeset": "changeset",
-    "release": "pnpm build && changeset publish"
+    "changeset": "changeset"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",

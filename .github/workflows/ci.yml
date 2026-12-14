@@ -11,6 +11,8 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    outputs:
+      badge: ${{ steps.badge.outputs.json }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -23,6 +25,9 @@ jobs:
       - run: pnpm format:check
       - run: pnpm typecheck
       - run: pnpm coverage
+      - if: github.event_name == 'push'
+        id: badge
+        run: echo "json=$(node scripts/coverage-badge.mjs)" >> "$GITHUB_OUTPUT"
       - run: pnpm build
       - run: pnpm smoke
       - run: pnpm check:publish
@@ -74,3 +79,27 @@ jobs:
         uses: denoland/setup-deno@v2
       - if: matrix.runtime == 'deno'
         run: deno run --allow-read scripts/smoke.mjs
+
+  # The README coverage badge reads coverage.json from the `badges` branch through shields.io.
+  # Only this job can write, and it runs no repo code: it force-pushes a one-commit branch.
+  coverage-badge:
+    if: github.event_name == 'push'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - env:
+          BADGE: ${{ needs.check.outputs.badge }}
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          git init -q -b badges badges
+          cd badges
+          printf '%s\n' "$BADGE" > coverage.json
+          git add coverage.json
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -qm "Coverage badge for $GITHUB_SHA"
+          git push -qf "https://x-access-token:$TOKEN@github.com/$REPO.git" badges

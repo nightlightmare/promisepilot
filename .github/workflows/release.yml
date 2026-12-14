@@ -1,34 +1,64 @@
 name: Release
 
+# A release is an ordinary PR that runs `pnpm changeset version` (bumping package.json and writing
+# CHANGELOG.md), so it gets the usual required checks. Once it lands on main, this workflow stages
+# the new version on npm and creates its tag and GitHub release. The trusted publisher may only
+# stage: a maintainer approves the staged version with 2FA on npmjs.com (or `npm stage approve`),
+# and only then is it published.
 on:
   push:
     branches: [main]
+  workflow_dispatch: # re-run a release that failed before staging
 
 concurrency: ${{ github.workflow }}-${{ github.ref }}
 
 permissions:
-  contents: write
-  pull-requests: write
-  id-token: write # npm Trusted Publishing (OIDC) + provenance
+  contents: write # the tag and the GitHub release
+  id-token: write # npm Trusted Publishing (OIDC) and provenance
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
+      # No `cache: pnpm`: most runs skip `pnpm install`, so on a lockfile change the post step
+      # finds no pnpm store to save and fails the run.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: pnpm
           registry-url: https://registry.npmjs.org
-      # Trusted Publishing needs npm >= 11.5.1
-      - run: npm install -g npm@latest
-      - run: pnpm install --frozen-lockfile
-      - uses: changesets/action@v1
-        with:
-          publish: pnpm release
-          title: Version Packages
-          commit: Version Packages
+      - name: Check whether this version was already released
+        id: version
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # A staged version is not on npm until approved, but its GitHub release already exists.
+          if npm view "promisepilot@$version" version >/dev/null 2>&1 || gh release view "v$version" >/dev/null 2>&1; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+      # Trusted Publishing needs npm >= 11.5.1, staged publishing a newer one.
+      - if: steps.version.outputs.publish == 'true'
+        run: npm install -g npm@latest
+      - if: steps.version.outputs.publish == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.version.outputs.publish == 'true'
+        run: pnpm build
+      # npm, not pnpm: npm handles the OIDC token exchange.
+      - if: steps.version.outputs.publish == 'true'
+        run: npm stage publish
+      - name: Tag and create the GitHub release
+        if: steps.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # The CHANGELOG.md section of this version, without its heading.
+          awk -v v="$VERSION" '$0 == "## " v { found = 1; next } /^## / && found { exit } found' \
+            CHANGELOG.md > notes.md
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md

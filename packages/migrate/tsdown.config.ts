@@ -10,6 +10,7 @@ export default defineConfig([
     clean: true,
     dts: false,
     banner: { js: '#!/usr/bin/env node' },
+    fixedExtension: false,
   },
   {
     // The transform: CommonJS, because jscodeshift's workers `require` it by path (ADR 41).

@@ -1,5 +1,5 @@
 import type { ASTPath } from 'jscodeshift'
-import { propertyKey, requireSource, type Node } from './ast'
+import { propertyKey, requireSource, stringOf, type Node } from './ast'
 import { parseStatement, type Context } from './context'
 import type { Binding } from './sources'
 
@@ -49,17 +49,15 @@ export function createImports(ctx: Context): Imports {
   }
 }
 
-const isPromisepilot = (node: Node) => node?.value === 'promisepilot'
-
 function esmTarget(ctx: Context): Target {
   const { j, root } = ctx
   const decl: Node = root
     .find(j.ImportDeclaration)
     .filter(
       (p: ASTPath<Node>) =>
-        isPromisepilot(p.value.source) &&
+        stringOf(p.value.source) === 'promisepilot' &&
         p.value.importKind !== 'type' &&
-        !(p.value.specifiers ?? []).some((s: Node) => s.type === 'ImportNamespaceSpecifier'),
+        !p.value.specifiers.some((s: Node) => s.type === 'ImportNamespaceSpecifier'),
     )
     .nodes()[0]
   const names = new Map<string, string>()
@@ -96,23 +94,26 @@ function cjsTarget(ctx: Context): Target {
   const names = new Map<string, string>()
   // The pattern's entries as written; the pattern is re-parsed from them on every addition.
   const entries: string[] = []
+  const rest: string[] = []
   for (const p of declarator?.id.properties ?? []) {
     const key = propertyKey(p)
     if (key && p.value.type === 'Identifier') names.set(key, p.value.name)
-    entries.push(j(p).toSource())
+    const text: string = j(p).toSource()
+    // A rest element (`...others`) must stay last.
+    ;(text.startsWith('...') ? rest : entries).push(text)
   }
   let target = declarator
   return {
     names,
     add(name, local, anchor) {
       entries.push(name == local ? name : `${name}: ${local}`)
-      const pattern = `{ ${entries.join(', ')} }`
+      const pattern = `{ ${[...entries, ...rest].join(', ')} }`
       if (target) target.id = parseStatement(ctx, `const ${pattern} = _`).declarations[0].id
       else {
         const q = ctx.quote
         const decl = parseStatement(
           ctx,
-          `${anchor.value.kind} ${pattern} = require(${q}promisepilot${q})`,
+          `${anchor.value.kind} ${pattern} = require(${q}promisepilot${q});`,
         )
         target = decl.declarations[0]
         anchor.insertAfter(decl)

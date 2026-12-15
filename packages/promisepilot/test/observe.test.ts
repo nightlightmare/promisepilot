@@ -961,30 +961,30 @@ describe('around and onEvent', () => {
   })
 })
 
-describe('observeMemoized', () => {
-  /** A memoized `x * 10` that takes 10 ms, fails for negative `x`, with ttl 100 and swr 100. */
-  const setup = (opts: ObserveOptions = {}) => {
-    const clock = createTestClock()
-    const { events, onEvent } = recorder()
-    const fn = vi.fn<(x: number, signal: AbortSignal) => Promise<number>>(
-      (x, signal) =>
-        new Promise<number>((resolve, reject) => {
-          const t = clock.setTimeout(() => (x < 0 ? reject(new Error('neg')) : resolve(x * 10)), 10)
-          signal.addEventListener('abort', () => {
-            clock.clearTimeout(t)
-            reject(signal.reason)
-          })
-        }),
-    )
-    const inner = memoizeAsync(fn, { ttl: 100, staleWhileRevalidate: 100, clock })
-    const m = observeMemoized(inner, onEvent, { clock, ...opts })
-    return { clock, events, fn, inner, m }
-  }
-  const results = (events: PilotEvent[]) =>
-    events.filter((e) => e.type == 'start').map((e) => e.attributes['promisepilot.cache.result'])
+/** A memoized `x * 10` that takes 10 ms, fails for negative `x`, with ttl 100 and swr 100. */
+const memoSetup = (opts: ObserveOptions = {}) => {
+  const clock = createTestClock()
+  const { events, onEvent } = recorder()
+  const fn = vi.fn<(x: number, signal: AbortSignal) => Promise<number>>(
+    (x, signal) =>
+      new Promise<number>((resolve, reject) => {
+        const t = clock.setTimeout(() => (x < 0 ? reject(new Error('neg')) : resolve(x * 10)), 10)
+        signal.addEventListener('abort', () => {
+          clock.clearTimeout(t)
+          reject(signal.reason)
+        })
+      }),
+  )
+  const inner = memoizeAsync(fn, { ttl: 100, staleWhileRevalidate: 100, clock })
+  const m = observeMemoized(inner, onEvent, { clock, ...opts })
+  return { clock, events, fn, inner, m }
+}
+const cacheResultsOf = (events: PilotEvent[]) =>
+  events.filter((e) => e.type == 'start').map((e) => e.attributes['promisepilot.cache.result'])
 
+describe('observeMemoized', () => {
   it('reports miss, join, hit and stale; background refreshes are not reported', async () => {
-    const { clock, events, fn, m } = setup({ name: 'users' })
+    const { clock, events, fn, m } = memoSetup({ name: 'users' })
     const first = settle(m(1))
     const joined = settle(m(1))
     await clock.advance(10)
@@ -995,7 +995,7 @@ describe('observeMemoized', () => {
     expect(await m(1)).toBe(10) // stale: one refresh starts
     await clock.advance(10)
     expect(fn).toHaveBeenCalledTimes(2)
-    expect(results(events)).toEqual(['miss', 'join', 'hit', 'stale'])
+    expect(cacheResultsOf(events)).toEqual(['miss', 'join', 'hit', 'stale'])
     const byOp = [...byId(events).values()].map((list) => list.map(brief))
     expect(byOp).toEqual([
       [
@@ -1027,7 +1027,7 @@ describe('observeMemoized', () => {
   })
 
   it('reads the status without the caller signal, and reports failures', async () => {
-    const { clock, events, inner, m } = setup()
+    const { clock, events, inner, m } = memoSetup()
     const status = vi.spyOn(inner, 'status')
     const c = new AbortController()
     const failed = settle(m(-1, c.signal))
@@ -1042,7 +1042,7 @@ describe('observeMemoized', () => {
   })
 
   it('a caller abort finishes aborted; the call in flight is not reported', async () => {
-    const { clock, events, fn, m } = setup()
+    const { clock, events, fn, m } = memoSetup()
     const c = new AbortController()
     const left = settle(m(1, c.signal))
     const stays = settle(m(1))
@@ -1069,7 +1069,7 @@ describe('observeMemoized', () => {
   })
 
   it('an already aborted signal still gets a result and finishes aborted', async () => {
-    const { clock, events, fn, m } = setup()
+    const { clock, events, fn, m } = memoSetup()
     await expect(m(1, AbortSignal.abort())).rejects.toBeInstanceOf(AbortError)
     const fresh = settle(m(2))
     await clock.advance(10)
@@ -1118,7 +1118,7 @@ describe('observeMemoized', () => {
   })
 
   it('delegates delete, clear, status and a live size', async () => {
-    const { clock, inner, m } = setup()
+    const { clock, inner, m } = memoSetup()
     expect(m.size).toBe(0)
     const a = settle(m(1))
     expect(m.size).toBe(1)

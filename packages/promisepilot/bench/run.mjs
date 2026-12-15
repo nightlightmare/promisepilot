@@ -1,7 +1,9 @@
 // Benchmarks from spec §6.5, run against the built `dist`: `pnpm bench`.
-// - limiter throughput vs p-limit and p-queue on 100 000 micro-tasks;
+// - limiter throughput vs p-limit, p-queue and bottleneck on 100 000 micro-tasks;
 // - retry overhead without errors vs a direct call (and p-retry).
 // Every dependency here is a devDependency; nothing is shipped.
+import { readFileSync } from 'node:fs'
+import Bottleneck from 'bottleneck'
 import pLimit from 'p-limit'
 import PQueue from 'p-queue'
 import pRetry from 'p-retry'
@@ -40,6 +42,10 @@ for (const concurrency of [1, 16]) {
       .add('p-queue', async () => {
         const queue = new PQueue({ concurrency })
         await drain((fn) => queue.add(fn))
+      })
+      .add('bottleneck', async () => {
+        const limiter = new Bottleneck({ maxConcurrent: concurrency })
+        await drain((fn) => limiter.schedule(fn))
       }),
   )
 }
@@ -50,7 +56,14 @@ suites.push(
     .add('p-retry', () => repeat(() => pRetry(task))),
 )
 
-console.log(`Node ${process.version}, ${process.platform}/${process.arch}\n`)
+const version = (name) =>
+  JSON.parse(readFileSync(new URL(`../node_modules/${name}/package.json`, import.meta.url), 'utf8'))
+    .version
+const libraries = ['p-limit', 'p-queue', 'bottleneck', 'p-retry', 'tinybench']
+console.log(
+  `Node ${process.version}, ${process.platform}/${process.arch}, ` +
+    `${libraries.map((name) => `${name} ${version(name)}`).join(', ')}\n`,
+)
 for (const suite of suites) {
   // oxlint-disable-next-line no-await-in-loop -- suites run one after another
   await suite.run()

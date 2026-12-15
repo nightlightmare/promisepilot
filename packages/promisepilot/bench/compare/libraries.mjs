@@ -7,6 +7,7 @@
 import Bottleneck from 'bottleneck'
 import pDebounce from 'p-debounce'
 import pLimit from 'p-limit'
+import pMemoize from 'p-memoize'
 import PQueue from 'p-queue'
 import pRetry from 'p-retry'
 import pThrottle from 'p-throttle'
@@ -14,6 +15,8 @@ import pThrottle from 'p-throttle'
 const dist = (file) => import(new URL(`../../dist/${file}`, import.meta.url).href)
 const { retry } = await dist('retry.js')
 const { createLimiter } = await dist('limiter.js')
+const { latest } = await dist('timing.js')
+const { memoizeAsync } = await dist('cache.js')
 
 // The size entries: one generated file each (`console.log` keeps the import from being
 // tree-shaken away). `from` is resolved from the temporary directory inside this package.
@@ -21,11 +24,13 @@ export const sizeEntries = {
   'promisepilot/retry': { import: '{ retry }', from: 'promisepilot/retry' },
   'promisepilot/limiter': { import: '{ createLimiter }', from: 'promisepilot/limiter' },
   'promisepilot/timing': { import: '{ debounceAsync }', from: 'promisepilot/timing' },
+  'promisepilot/cache': { import: '{ memoizeAsync }', from: 'promisepilot/cache' },
   'p-retry': { import: 'x', from: 'p-retry' },
   'p-limit': { import: 'x', from: 'p-limit' },
   'p-queue': { import: 'x', from: 'p-queue' },
   'p-throttle': { import: 'x', from: 'p-throttle' },
   'p-debounce': { import: 'x', from: 'p-debounce' },
+  'p-memoize': { import: 'x', from: 'p-memoize' },
   bottleneck: { import: 'x', from: 'bottleneck' },
   'bottleneck/light': { import: 'x', from: 'bottleneck/light' },
 }
@@ -43,6 +48,12 @@ export const sizeEntries = {
 //   `attempt(signal?)` once after a `wait` ms backoff, each attempt a task of a concurrency-1
 //   limiter; `occupy` runs a task on the same limiter. The attempt gets the signal the library
 //   hands it, or the outer signal (by closure) where the library hands it none.
+//
+// Memoize rows use their own scenarios:
+// - `waiting` with `kind: 'shared'`: `create(fn)` → `call(callSignal?)` calls the memoized
+//   `fn(sharedSignal)` with no other arguments (one key); two calls share one call of `fn`.
+// - `composition` with `kind: 'latest'`: `create(fn)` → `{ latest(key), direct(key) }`: the
+//   memoized `fn(key, sharedSignal)` behind `latest`, and the memoized function itself.
 
 const BOTTLENECK_NOTE =
   '`bottleneck` takes no signal; `limiter.stop()` drops every waiting job of the limiter, and a job `expiration` fails a job that runs too long.'
@@ -293,5 +304,44 @@ export const libraries = [
       const debounced = pDebounce(async () => 1, 1, { signal })
       await sequential(n / 100, () => Promise.all(times(100, () => debounced())))
     },
+  },
+  {
+    id: 'promisepilot memoizeAsync',
+    job: 'Memoize',
+    name: 'promisepilot `memoizeAsync`',
+    size: ['promisepilot/cache'],
+    signal: 'call',
+    operation: '`memoized(...args, signal)`',
+    waiting: {
+      kind: 'shared',
+      // The caller signal is a trailing argument, never part of the key: a call without one
+      // passes no argument at all (an explicit `undefined` would be a different key).
+      create: (fn) => memoizeAsync((signal) => fn(signal)),
+    },
+    listeners: async (signal, n) => {
+      // Bursts of 100 concurrent calls over 10 new keys: a miss and nine joins per key.
+      const memoized = memoizeAsync(async (key) => key)
+      await sequential(n / 100, (burst) =>
+        Promise.all(times(100, (i) => memoized(burst * 10 + (i % 10), signal))),
+      )
+    },
+    composition: {
+      kind: 'latest',
+      family: 'promisepilot `latest(memoizeAsync(fn))`',
+      create: (fn) => {
+        const memoized = memoizeAsync((key, signal) => fn(key, signal))
+        return { latest: latest(memoized), direct: memoized }
+      },
+    },
+  },
+  {
+    id: 'p-memoize',
+    job: 'Memoize',
+    name: '`p-memoize`',
+    package: 'p-memoize',
+    size: ['p-memoize'],
+    signal: 'none',
+    operation: '`memoized(...args)`',
+    note: '`p-memoize` takes no signal: a caller cannot leave a shared call, and the call is never cancelled; `pMemoizeClear(memoized)` empties the cache.',
   },
 ]

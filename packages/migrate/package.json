@@ -1,0 +1,64 @@
+{
+  "name": "@promisepilot/migrate",
+  "version": "0.0.0",
+  "description": "Codemod from p-retry, p-limit, p-throttle and p-debounce to promisepilot: exact rewrites or a TODO, never a silent behaviour change.",
+  "keywords": [
+    "codemod",
+    "jscodeshift",
+    "migrate",
+    "p-debounce",
+    "p-limit",
+    "p-retry",
+    "p-throttle",
+    "promisepilot"
+  ],
+  "homepage": "https://github.com/nightlightmare/promisepilot/tree/main/packages/migrate#readme",
+  "bugs": "https://github.com/nightlightmare/promisepilot/issues",
+  "license": "MIT",
+  "author": "nightlightmare",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nightlightmare/promisepilot.git",
+    "directory": "packages/migrate"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "bin": {
+    "promisepilot-migrate": "./dist/cli.js"
+  },
+  "exports": {
+    "./transform": {
+      "types": "./dist/transform.d.cts",
+      "default": "./dist/transform.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.fixtures.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "coverage": "vitest run --coverage",
+    "smoke": "node scripts/smoke.mjs",
+    "check:publish": "node scripts/check-pack.mjs && publint && attw --pack . --profile node16",
+    "prepack": "cp ../../LICENSE ."
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "jscodeshift": "^17.4.1"
+  },
+  "devDependencies": {
+    "@types/jscodeshift": "^17.3.0",
+    "@types/node": "^26.6.12",
+    "p-debounce": "^6.0.0",
+    "promisepilot": "workspace:*"
+  }
+}

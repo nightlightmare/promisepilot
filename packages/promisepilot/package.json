@@ -369,13 +369,13 @@
       "path": "dist/cache.js",
       "import": "{ memoizeAsync }",
       "gzip": true,
-      "limit": "0.9 kB"
+      "limit": "0.95 kB"
     },
     {
       "name": "./cache (whole subpath)",
       "path": "dist/cache.js",
       "gzip": true,
-      "limit": "0.95 kB"
+      "limit": "1 kB"
     }
   ],
   "engines": {

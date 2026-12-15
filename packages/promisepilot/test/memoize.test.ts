@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, expectTypeOf, it } from 'vitest'
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import * as cacheEntry from '../src/cache/index'
 import {
   memoizeAsync,
@@ -633,6 +633,21 @@ describe('memoizeAsync: maxKeys', () => {
     expect(m.status('b')).toBe('fresh')
   })
 
+  it('drops entries when a call settles, so a new key that fails evicts nothing', async () => {
+    const { calls, m } = setup({ maxKeys: 2 })
+    await warm(m, calls, 'A', 'a')
+    await warm(m, calls, 'B', 'b')
+    const c = settle(m('c'))
+    await flush()
+    // In flight: nothing is dropped yet, so size exceeds maxKeys.
+    expect(m.size).toBe(3)
+    calls[2]!.d.reject(new Error('x'))
+    await flush()
+    expect(c.error).toEqual(new Error('x'))
+    expect(m.status('a')).toBe('fresh')
+    expect(m.status('b')).toBe('fresh')
+  })
+
   it('never drops an entry in flight, so size may exceed maxKeys', async () => {
     const { calls, m } = setup({ maxKeys: 2 })
     const all = ['a', 'b', 'c', 'd'].map((k) => settle(m(k)))
@@ -641,30 +656,27 @@ describe('memoizeAsync: maxKeys', () => {
     for (const c of calls) c.d.resolve('x')
     await flush()
     expect(all.every((p) => p.value === 'x')).toBe(true)
-    // Settled entries exceed maxKeys only until the next new key.
-    await warm(m, calls, 'E', 'e')
+    // Settled entries never exceed maxKeys: the last two to settle are kept.
     expect(m.size).toBe(2)
+    expect(m.status('c')).toBe('fresh')
     expect(m.status('d')).toBe('fresh')
-    expect(m.status('e')).toBe('fresh')
   })
 
   it('skips entries in flight and drops the settled ones behind them', async () => {
-    const { calls, m } = setup({ maxKeys: 2 })
+    const { calls, m } = setup({ maxKeys: 1 })
     const a = settle(m('a'))
     await warm(m, calls, 'B', 'b')
     await warm(m, calls, 'C', 'c')
     expect(m.status('a')).toBe('pending')
     expect(m.status('b')).toBeUndefined()
-    await warm(m, calls, 'D', 'd')
-    expect(m.status('c')).toBeUndefined()
-    expect(m.status('a')).toBe('pending')
+    expect(m.status('c')).toBe('fresh')
     calls[0]!.d.resolve('A')
     await flush()
     expect(a.value).toBe('A')
     // Its call ended last, so it is the most recently used.
-    await warm(m, calls, 'E', 'e')
-    expect(m.status('d')).toBeUndefined()
+    expect(m.status('c')).toBeUndefined()
     expect(m.status('a')).toBe('fresh')
+    expect(m.size).toBe(1)
   })
 
   it('a stale entry being refreshed is never dropped', async () => {
@@ -674,9 +686,11 @@ describe('memoizeAsync: maxKeys', () => {
     void m('a')
     await warm(m, calls, 'B', 'b')
     expect(m.status('a')).toBe('stale')
+    expect(m.size).toBe(2)
     calls[1]!.d.resolve('A2')
     await flush()
-    expect(m.size).toBe(2)
+    expect(m.status('a')).toBe('fresh')
+    expect(m.status('b')).toBeUndefined()
   })
 })
 
@@ -689,23 +703,89 @@ describe('memoizeAsync: expiry without timers', () => {
     expect(calls).toHaveLength(2)
   })
 
+  /** Counts the walks over a `Map` (a sweep) during the synchronous part of each call. */
+  function countSweeps() {
+    const walk = Map.prototype[Symbol.iterator]
+    let on = false
+    let n = 0
+    const spy = vi.spyOn(Map.prototype, Symbol.iterator).mockImplementation(function (
+      this: Map<unknown, unknown>,
+    ) {
+      if (on) n++
+      return walk.call(this)
+    })
+    return {
+      call<R>(f: () => R): R {
+        on = true
+        try {
+          return f()
+        } finally {
+          on = false
+        }
+      },
+      get n() {
+        return n
+      },
+      restore: () => spy.mockRestore(),
+    }
+  }
+
   it('sweeps expired entries on a call at most once per ttl + staleWhileRevalidate', async () => {
-    const { calls, m, at, clock } = setup({ ttl: 10, staleWhileRevalidate: 5, maxKeys: Infinity })
-    // The first call sweeps (nothing) at t=0; the next sweep may run after t=15.
+    const { calls, m, at } = setup({ ttl: 10, staleWhileRevalidate: 5 })
+    await at(1)
     await warm(m, calls, 'A', 'a')
     await at(5)
     await warm(m, calls, 'B', 'b')
-    await at(11)
-    // t=16: a call sweeps 'a' (expired at 15); 'b' is still stale.
-    const seen = clock.now()
-    expect(seen).toBe(16)
-    await warm(m, calls, 'C', 'c')
-    expect(m.status('a')).toBeUndefined()
-    await at(5)
-    // t=21: 'b' expired at 20 but no sweep is due before t=31; status reports what a call would do.
-    await warm(m, calls, 'D', 'd')
-    expect(m.status('b')).toBeUndefined()
-    expect(m.size).toBe(2)
+    const sweeps = countSweeps()
+    try {
+      await at(10)
+      // t=16: the last sweep ran at t=1 (the first call after t=0), so no sweep before t > 16.
+      void sweeps.call(() => m('b'))
+      expect(sweeps.n).toBe(0)
+      await at(1)
+      // t=17: sweeps.
+      void sweeps.call(() => m('b'))
+      expect(sweeps.n).toBe(1)
+      for (let i = 0; i < 15; i++) {
+        await at(1)
+        void sweeps.call(() => m('b'))
+      }
+      // t=18..32: no sweep.
+      expect(sweeps.n).toBe(1)
+      await at(1)
+      void sweeps.call(() => m('c'))
+      // t=33: sweeps again.
+      expect(sweeps.n).toBe(2)
+    } finally {
+      sweeps.restore()
+    }
+    for (const c of calls.slice(2)) c.d.resolve('x')
+    await flush()
+  })
+
+  it('without expiry it never sweeps again; with ttl + staleWhileRevalidate = 0, once per clock tick', async () => {
+    const forever = setup()
+    const zero = setup({ ttl: 0 })
+    await forever.at(1)
+    await zero.at(1)
+    const sweeps = countSweeps()
+    try {
+      void sweeps.call(() => forever.m('a'))
+      void sweeps.call(() => forever.m('b'))
+      await forever.at(1e9)
+      void sweeps.call(() => forever.m('c'))
+      expect(sweeps.n).toBe(1)
+      void sweeps.call(() => zero.m('a'))
+      void sweeps.call(() => zero.m('b'))
+      expect(sweeps.n).toBe(2)
+      await zero.at(1)
+      void sweeps.call(() => zero.m('c'))
+      expect(sweeps.n).toBe(3)
+    } finally {
+      sweeps.restore()
+    }
+    for (const c of [...forever.calls, ...zero.calls]) c.d.resolve('x')
+    await flush()
   })
 
   it('size sweeps before it counts', async () => {

@@ -88,31 +88,32 @@ export function memoizeAsync<A extends unknown[], T>(
   if (!(maxKeys >= 1 && (maxKeys % 1 == 0 || maxKeys == Infinity))) fail('maxKeys')
   const now = clock ? () => clock.now() : Date.now
   const life = ttl + staleWhileRevalidate
-  // Insertion order is recency: a call of a key, or the end of its call, moves it to the end.
   const cache = new Map<unknown, Entry<T>>()
-  // Entries with a call in flight.
-  let busy = 0
-  let sweepAt = -Infinity
+  // Keys of settled entries (no call in flight), least recently used first: a call of a key, or
+  // the end of its call, moves it to the end. Entries in flight are never in it, so trimming it
+  // never scans them.
+  const lru = new Set<unknown>()
+  let sweepAt = 0
 
   /** Removes a trailing caller signal from `args` and returns it. */
   const strip = (args: unknown[]) =>
     args.at(-1) instanceof AbortSignal ? (args.pop() as AbortSignal) : undefined
   const keyOf = (args: unknown[]) => (strip(args), key(...(args as A)))
   /** Removes the entry. Its call in flight now belongs to its waiters: the last to leave cancels it. */
-  const forget = (k: unknown, e: Entry<T>) => {
+  const drop = (k: unknown, e?: Entry<T>) => {
     cache.delete(k)
-    if (e.c) busy--
-    e.c = undefined
+    lru.delete(k)
+    if (e) e.c = undefined
   }
   /** Drops entries whose value expired and that have no call in flight. */
   const sweep = (t: number) => {
-    for (const [k, e] of cache) if (!e.c && !(t - e.t! < life)) cache.delete(k)
+    for (const [k, e] of cache) if (!e.c && !(t - e.t! < life)) drop(k)
   }
   /** `delete`: forgets the entry and aborts its call if nobody waits for it. */
   const remove = (k: unknown, e: Entry<T> | undefined) => {
     if (e) {
       if (e.c && !(e.n! -= e.b!)) e.c.abort(new AbortError())
-      forget(k, e)
+      drop(k, e)
     }
   }
 
@@ -122,16 +123,24 @@ export function memoizeAsync<A extends unknown[], T>(
     // Set before `fn` runs: a recursive call with the same key joins this call (and never settles).
     const p = (e.p = new Promise<T>((r) => (resolve = r)))
     e.n = e.b = b
-    busy++
+    lru.delete(k)
     const end = (ok?: 1, v?: T) => {
       if (e.c == c) {
         if (ok) {
           e.v = v
           e.t = now()
         }
-        forget(k, e)
+        drop(k, e)
         // Kept with its new value, or a stale one when a refresh failed; otherwise released.
-        if (e.t != null) cache.set(k, e)
+        if (e.t != null) {
+          cache.set(k, e)
+          lru.add(k)
+          // Over `maxKeys` settled entries: drop them, least recently used first.
+          for (const k2 of lru) {
+            if (lru.size <= maxKeys) break
+            drop(k2)
+          }
+        }
       }
     }
     p.then((v) => end(1, v), () => end())
@@ -147,19 +156,9 @@ export function memoizeAsync<A extends unknown[], T>(
       sweepAt = t + life
       sweep(t)
     }
-    let e = cache.get(k)
-    if (!e) {
-      // A new key: make room by dropping settled entries, least recently used first. Entries in
-      // flight are kept (moved to the end, so later passes skip them).
-      for (const [k2, e2] of cache) {
-        if (cache.size < maxKeys || cache.size == busy) break
-        cache.delete(k2)
-        if (e2.c) cache.set(k2, e2)
-      }
-      e = {}
-    }
-    cache.delete(k)
+    const e = cache.get(k) ?? {}
     cache.set(k, e)
+    if (lru.delete(k)) lru.add(k)
     const age = t - e.t!
     if (age < life) {
       if (age >= ttl && !e.c) start(k, e, args, 1)
@@ -178,7 +177,7 @@ export function memoizeAsync<A extends unknown[], T>(
         reject(error)
         // The last waiter left: cancel the call and release its key at once.
         if (!--e.n!) {
-          if (e.c == c) forget(k, e)
+          if (e.c == c) drop(k, e)
           c.abort(error)
         }
       })

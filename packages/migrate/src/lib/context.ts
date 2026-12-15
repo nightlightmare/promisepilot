@@ -64,6 +64,23 @@ export function removeStatement(ctx: Context, path: ASTPath<Node>): void {
   ctx.changed = true
 }
 
+/**
+ * `true` when the `function` expression at `path` reads its own `this` or `arguments` (also inside
+ * nested arrows, which share them).
+ */
+export function readsOwn(ctx: Context, path: ASTPath<Node>, name: 'this' | 'arguments'): boolean {
+  const { j } = ctx
+  const fn = path.value
+  const own = (use: ASTPath) => {
+    let p = use.parent
+    while (p.value.type === 'ArrowFunctionExpression' || !j.Function.check(p.value)) p = p.parent
+    return p.value === fn
+  }
+  const uses =
+    name === 'this' ? j(path).find(j.ThisExpression) : j(path).find(j.Identifier, { name })
+  return uses.some(own)
+}
+
 /** The parser for a file (design Q52): `ts`/`tsx` by extension, `babel` for everything else. */
 export function parserFor(path: string): 'babel' | 'ts' | 'tsx' {
   if (/\.tsx$/i.test(path)) return 'tsx'

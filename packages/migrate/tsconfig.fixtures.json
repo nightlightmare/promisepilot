@@ -1,6 +1,6 @@
 {
   // Type-checks the codemod's output fixtures against the workspace promisepilot (design Q58):
-  // generated code must be valid. Outputs with a TODO are excluded (they keep p-debounce code on
+  // generated code must be valid. Outputs with a TODO are excluded (they keep source-package code on
   // purpose); test/fixtures.test.ts checks this list matches the outputs that contain one.
   "extends": "./tsconfig.json",
   "compilerOptions": {
@@ -34,6 +34,17 @@
     "test/fixtures/p-debounce/require-other.output.ts",
     "test/fixtures/p-debounce/signal.output.ts",
     "test/fixtures/p-debounce/this-function.output.js",
-    "test/fixtures/p-debounce/type-only.output.ts"
+    "test/fixtures/p-debounce/type-only.output.ts",
+    "test/fixtures/p-throttle/escapes.output.js",
+    "test/fixtures/p-throttle/escapes.output.ts",
+    "test/fixtures/p-throttle/merge-existing.output.ts",
+    "test/fixtures/p-throttle/named-import.output.js",
+    "test/fixtures/p-throttle/on-delay-weight.output.js",
+    "test/fixtures/p-throttle/options-not-literal.output.js",
+    "test/fixtures/p-throttle/other-use.output.js",
+    "test/fixtures/p-throttle/properties-cjs.output.js",
+    "test/fixtures/p-throttle/properties.output.ts",
+    "test/fixtures/p-throttle/signal.output.ts",
+    "test/fixtures/p-throttle/this-function.output.js"
   ]
 }

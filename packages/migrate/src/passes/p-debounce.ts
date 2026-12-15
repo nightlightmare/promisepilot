@@ -1,6 +1,7 @@
 import type { ASTPath } from 'jscodeshift'
 import { literalValue, nameOf, propertyKey, type Node } from '../lib/ast'
-import { addTodo, parseExpression, type Context } from '../lib/context'
+import { addTodo, parseExpression } from '../lib/context'
+import { isExactFunction, plainArguments } from '../lib/functions'
 import type { Pass, PassInput } from './pass'
 
 /**
@@ -45,18 +46,6 @@ function options(node: Node, allowed: readonly string[]): Map<string, Node> | un
 const flag = (opts: Map<string, Node>, key: string): unknown =>
   opts.has(key) ? literalValue(opts.get(key).value) : false
 
-/** A call's arguments when it has `min`…`max` of them, no spread and no type arguments. */
-function plainArguments(call: Node, min: number, max: number): Node[] | undefined {
-  const args: Node[] = call.arguments
-  const plain =
-    args.length >= min &&
-    args.length <= max &&
-    !args.some((a) => a.type === 'SpreadElement') &&
-    !call.typeParameters &&
-    !call.typeArguments
-  return plain ? args : undefined
-}
-
 /** `pDebounce(fn, wait, options?)` with `ref` as the callee. */
 function convertCall({ ctx, imports, binding }: PassInput, ref: ASTPath): boolean {
   const call: Node = ref.parent.value
@@ -99,35 +88,4 @@ function convertPromise({ ctx, imports, binding }: PassInput, ref: ASTPath): boo
   call.arguments = [args[0], parseExpression(ctx, `{ key: () => ${ctx.quote}${ctx.quote} }`)]
   ctx.converted.add('p-debounce')
   return true
-}
-
-/**
- * `true` for an inline function whose parameters are fixed (no default, optional or rest
- * parameter) and, for a `function`, that reads neither `this` nor `arguments`: the extra signal
- * argument `debounceAsync` passes can then not reach it.
- */
-function isExactFunction(ctx: Context, path: ASTPath<Node>): boolean {
-  const { j } = ctx
-  const fn = path.value
-  const arrow = fn.type === 'ArrowFunctionExpression'
-  if (!arrow && fn.type !== 'FunctionExpression') return false
-  const fixed = fn.params.every(
-    (p: Node) =>
-      !p.optional &&
-      p.type !== 'AssignmentPattern' &&
-      p.type !== 'RestElement' &&
-      p.name !== 'this',
-  )
-  if (!fixed || arrow) return fixed
-  // `this` and `arguments` inside nested arrows still belong to `fn`.
-  const own = (use: ASTPath) => {
-    let p = use.parent
-    while (p.value.type === 'ArrowFunctionExpression' || !j.Function.check(p.value)) p = p.parent
-    return p.value === fn
-  }
-  const body = j(path)
-  return (
-    !body.find(j.ThisExpression).some(own) &&
-    !body.find(j.Identifier, { name: 'arguments' }).some(own)
-  )
 }

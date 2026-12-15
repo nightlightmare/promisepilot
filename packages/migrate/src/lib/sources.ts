@@ -199,9 +199,13 @@ const isReference = (path: ASTPath<Node>): boolean =>
 
 /**
  * Every identifier that resolves to `binding` through scope analysis (design Q45): a local of the
- * same name in an inner scope shadows it and is left alone.
+ * same name in an inner scope shadows it and is left alone. `statement` is any path in the scope
+ * that declares it (also a local variable's declarator).
  */
-export function references(ctx: Context, binding: Binding): ASTPath[] {
+export function references(
+  ctx: Context,
+  binding: Pick<Binding, 'local' | 'id' | 'statement'>,
+): ASTPath[] {
   const { j, root } = ctx
   const scope = binding.statement.scope
   return root

@@ -60,6 +60,9 @@ importers:
       p-debounce:
         specifier: ^6.0.0
         version: 6.0.0
+      p-limit:
+        specifier: ^7.3.3
+        version: 7.3.3
       promisepilot:
         specifier: workspace:*
         version: link:../promisepilot

@@ -391,6 +391,10 @@ Because the memoized function keeps `fn`'s shape, `latest(getUser)` and
 `instanceof AbortSignal` (a signal from another realm, such as an iframe, is an ordinary argument)
 and is never part of the key.
 
+Against `p-memoize`, which takes no signal, the [Comparison](#comparison) measures the memoize row:
+size, a caller that aborts while sharing a call, listeners left on a long-lived signal, and
+`latest(memoizeAsync(fn))`.
+
 **Invalidation.** `getUser.delete('42')` forgets a key and `getUser.clear()` forgets them all:
 callers already waiting still get the call in flight, its result is not stored, and the next call
 starts afresh. `getUser.status('42')` tells what a call would do (`'fresh'`, `'stale'`, `'pending'`
@@ -1255,12 +1259,14 @@ measurement; the scenarios are in
 | Rate limit  | `bottleneck`                          | 14.61 kB (light: 6.95 kB) | no²           |          —          |              — |             |
 | Debounce    | promisepilot `debounceAsync`          |                   0.78 kB | no⁴           |          —          |              — |             |
 | Debounce    | `p-debounce`                          |                   0.59 kB | per instance⁵ |          ✗          |              0 |             |
+| Memoize     | promisepilot `memoizeAsync`           |                   0.96 kB | per call      |          ✓          |              0 |     3/3     |
+| Memoize     | `p-memoize`                           |                   0.85 kB | no⁶           |          —          |              — |      —      |
 
 - **Size**: min+gzip of the typical import, bundled by `size-limit`.
 - **`AbortSignal`**: whether a call takes a signal, or only the function or queue it goes through.
-- **Abort while waiting**: an abort during a queue, rate-limit, backoff or debounce wait rejects before the wait ends, the task never runs, and the next task still runs.
+- **Abort while waiting**: an abort during a queue, rate-limit, backoff or debounce wait rejects before the wait ends, the task never runs, and the next task still runs. Memoize: one of two callers sharing a call aborts; it rejects at once, and the other still gets the value.
 - **Listeners left**: `abort` listeners left on one long-lived signal after 10 000 operations.
-- **Composition** (concurrency rows): retry around a limited call of the same family; how many of the backoff, the queued attempt and the running attempt one outer abort stops.
+- **Composition**: concurrency rows: retry around a limited call of the same family; how many of the backoff, the queued attempt and the running attempt one outer abort stops. Memoize: `latest` around the memoized function; whether a newer call rejects the older caller at once, leaves a call another caller still waits for running, and cancels a call nobody waits for any more.
 - **—**: no signal for the operation.
 
 ¹ `p-limit` takes no signal; `limit.clearQueue()` drops every queued task.
@@ -1273,7 +1279,9 @@ measurement; the scenarios are in
 
 ⁵ `p-debounce` takes one signal per debounced function: aborting it rejects every waiting call, and every later call rejects at once.
 
-Node 24; `bottleneck` 2.19.5, `p-debounce` 6.0.0, `p-limit` 7.3.3, `p-queue` 10.0.0, `p-retry` 9.0.0, `p-throttle` 8.1.1; promisepilot from this commit's build. Method and details: [docs/benchmarks.md](./docs/benchmarks.md#comparison).
+⁶ `p-memoize` takes no signal: a caller cannot leave a shared call, and the call is never cancelled; `pMemoizeClear(memoized)` empties the cache.
+
+Node 24; `bottleneck` 2.19.5, `p-debounce` 6.0.0, `p-limit` 7.3.3, `p-memoize` 9.0.0, `p-queue` 10.0.0, `p-retry` 9.0.0, `p-throttle` 8.1.1; promisepilot from this commit's build. Method and details: [docs/benchmarks.md](./docs/benchmarks.md#comparison).
 <!-- comparison:end -->
 
 ## Benchmarks

@@ -7,7 +7,6 @@
 import Bottleneck from 'bottleneck'
 import pDebounce from 'p-debounce'
 import pLimit from 'p-limit'
-import pMemoize from 'p-memoize'
 import PQueue from 'p-queue'
 import pRetry from 'p-retry'
 import pThrottle from 'p-throttle'

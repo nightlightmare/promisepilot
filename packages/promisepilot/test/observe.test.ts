@@ -966,8 +966,8 @@ describe('observeMemoized', () => {
   const setup = (opts: ObserveOptions = {}) => {
     const clock = createTestClock()
     const { events, onEvent } = recorder()
-    const fn = vi.fn(
-      (x: number, signal: AbortSignal) =>
+    const fn = vi.fn<(x: number, signal: AbortSignal) => Promise<number>>(
+      (x, signal) =>
         new Promise<number>((resolve, reject) => {
           const t = clock.setTimeout(() => (x < 0 ? reject(new Error('neg')) : resolve(x * 10)), 10)
           signal.addEventListener('abort', () => {
@@ -1320,13 +1320,13 @@ describe('observe: properties', () => {
           expect(durations('wait').every((d) => d > 0)).toBe(true)
           expect(durations('attempt').every((d) => d >= 0)).toBe(true)
           expect(durations('finish').every((d) => d >= 0)).toBe(true)
-          if (s.source == 'cache') {
-            // No attempts; a value served from the cache is served at once.
-            const result = list[0]!.attributes['promisepilot.cache.result']
-            expect(['hit', 'stale', 'join', 'miss']).toContain(result)
-            expect(n).toBe(0)
-            if (result == 'hit' || result == 'stale') expect(durations('finish')).toEqual([0])
-          }
+          // Cache operations: a result on start, no attempts, and a value from the cache at once.
+          const result = list[0]!.attributes['promisepilot.cache.result']
+          const cached = result == 'hit' || result == 'stale'
+          expect(result !== undefined).toBe(s.source == 'cache')
+          expect([undefined, 'hit', 'stale', 'join', 'miss']).toContain(result)
+          expect(s.source != 'cache' || n === 0).toBe(true)
+          expect(!cached || durations('finish')[0] === 0).toBe(true)
         }
       }),
       { numRuns: 150 },

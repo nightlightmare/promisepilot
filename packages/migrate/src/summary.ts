@@ -37,7 +37,7 @@ export function summary(counts: FileCounts, records: readonly FileRecord[], dry:
   )
   const total = kinds.reduce((n, [, at]) => n + at.length, 0)
   lines.push(`  TODOs: ${total}`)
-  for (const [kind, at] of kinds.filter(([, at]) => at.length)) {
+  for (const [kind, at] of kinds.filter(([, found]) => found.length)) {
     lines.push(`    ${kind} (${at.length}): ${TODO_MESSAGES[kind]}`)
     for (const place of at) lines.push(`      ${place}`)
   }

@@ -1,4 +1,4 @@
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import pDebounce from 'p-debounce'
 import * as promisepilot from 'promisepilot'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -42,6 +42,7 @@ async function drive(make: Make, gaps: number[], wait: number, duration: number)
   const debounced = make(fn, wait)
   const results: Promise<[number, number]>[] = []
   for (const [i, gap] of gaps.entries()) {
+    // oxlint-disable-next-line no-await-in-loop -- each call happens after its gap
     await vi.advanceTimersByTimeAsync(gap)
     results.push(debounced(i).then((value) => [value, Date.now() - start]))
   }

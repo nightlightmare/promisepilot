@@ -20,5 +20,7 @@ export default defineConfig([
     target: 'node20',
     clean: false,
     dts: true,
+    // `exports.default`, as the types say (attw); jscodeshift's worker unwraps `.default`.
+    cjsDefault: false,
   },
 ])

@@ -98,7 +98,7 @@ describe('options', () => {
     expect(run('a.js', flow, { promisepilotParser: 'flow' }).output).toBe(
       "// @flow\nimport { debounceAsync } from 'promisepilot'\nconst d = debounceAsync(async (q: string) => q, 1)\n",
     )
-    expect(() => run('a.js', flow)).toThrow()
+    expect(() => run('a.js', flow)).toThrow(/Unexpected token/)
   })
 
   test.each([

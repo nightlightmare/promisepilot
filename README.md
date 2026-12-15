@@ -34,7 +34,8 @@ if (res.ok) console.log(await res.json())
 > limit with a sliding window or a token bucket, priorities) with `mapLimit`, the timing helpers (`debounceAsync`, `throttleAsync`,
 > `latest`, `dedupe`), a circuit breaker (`createBreaker`), DataLoader-like batching (`batch`),
 > hedged requests (`hedge`, `hedged`), a wrapped `fetch` with ready-made policies (`promisepilot/fetch`), observers for logs and traces (`promisepilot/observe`),
-> a distributed rate limiter (`promisepilot/distributed`) and a manual clock for tests (`promisepilot/testing`).
+> a distributed rate limiter (`promisepilot/distributed`), a memoizer with TTL and stale-while-revalidate (`promisepilot/cache`)
+> and a manual clock for tests (`promisepilot/testing`).
 
 ## Why
 
@@ -346,6 +347,70 @@ const save = throttleAsync((doc: Doc, signal: AbortSignal) => api.save(doc, { si
 // Concurrent getUser('42') calls share one request; results are reused for 5 seconds.
 const getUser = dedupe((id: string) => api.getUser(id), { ttl: 5000 })
 ```
+
+## Caching async results
+
+`memoizeAsync` remembers what an async function returned, per key, with a time to live:
+
+```ts
+import { memoizeAsync } from 'promisepilot/cache'
+
+const getUser = memoizeAsync(
+  (id: string, signal: AbortSignal) => fetch(`/api/users/${id}`, { signal }).then((r) => r.json()),
+  { ttl: 60_000, maxKeys: 500 },
+)
+
+await getUser('42') // calls fetch
+await getUser('42') // within a minute: the remembered value, no call
+```
+
+Concurrent calls of a key share one call, and errors are never cached: every caller waiting for a
+failed call gets the error, and the next call tries again. The key is `JSON.stringify` of the
+arguments unless you pass `key: (...args) => anyMapKey`. At most `maxKeys` (default 1000) settled
+keys are kept, least recently used dropped first. Nothing runs on a timer: expired entries are
+dropped when the cache is used, so a cache holds no timer and never keeps a process alive.
+
+**Stale-while-revalidate.** With `staleWhileRevalidate`, a value that is older than `ttl` is still
+served, at once, for that many more ms, while one background call refreshes it:
+
+```ts
+const getConfig = memoizeAsync(loadConfig, { ttl: 10_000, staleWhileRevalidate: 50_000 })
+// 0-10 s after a load: fresh. 10-60 s: the old value at once, plus one refresh in the background.
+// After 60 s: expired, the caller waits for a new load.
+```
+
+A failed refresh is invisible (log it inside `loadConfig`, or wrap it in `retryable`); the stale
+value stays until it expires and the next stale call tries again.
+
+**Caller signals.** The memoized function takes `fn`'s arguments plus an optional `AbortSignal` of
+the caller's own: `getUser('42', signal)`. `fn` gets a shared signal of its own instead. A caller
+whose signal aborts rejects with `AbortError` at once; the shared call goes on for the others and
+is aborted only when every caller waiting for it has left (callers without a signal never leave).
+Because the memoized function keeps `fn`'s shape, `latest(getUser)` and
+`debounceAsync(getUser, 300)` pass their signals straight through. The signal is recognised with
+`instanceof AbortSignal` (a signal from another realm, such as an iframe, is an ordinary argument)
+and is never part of the key.
+
+**Invalidation.** `getUser.delete('42')` forgets a key and `getUser.clear()` forgets them all:
+callers already waiting still get the call in flight, its result is not stored, and the next call
+starts afresh. `getUser.status('42')` tells what a call would do (`'fresh'`, `'stale'`, `'pending'`
+for joining a call in flight, `undefined` for calling `fn`) without counting as use;
+`getUser.size` counts live entries.
+
+> **On a server, a memoized function at module scope is shared by every request.** Make sure the
+> key includes whatever separates users (a tenant or user id, an auth scope), or create the
+> memoized function per request, or one user's data will be served to another.
+
+A call of the memoized function from inside `fn` with the same key waits for itself and never
+settles, as with any memoizer.
+
+### `dedupe` or `memoizeAsync`?
+
+`dedupe` (in the root and `promisepilot/timing`, about 0.3 kB) joins concurrent calls and can reuse
+a result for a `ttl`, with one timer per cached result and no bound. `memoizeAsync`
+(`promisepilot/cache`, under 1 kB) adds caller signals, stale-while-revalidate, a bounded LRU,
+`delete`/`clear`/`status`, and no timers. Use `dedupe` to collapse bursts of identical calls; use
+`memoizeAsync` when results should be remembered.
 
 ## Circuit breaker
 
@@ -742,6 +807,55 @@ Calls with the same key that overlap share one call of `fn`. Errors are never ca
 | `key`   | `JSON.stringify(args)` | `(...args) => string`. Pass your own when arguments are not plain JSON values.                                                       |
 | `ttl`   | `0`                    | Also reuse a successful result for `ttl` ms after it settled. `Infinity` keeps it forever (the cache then grows with every new key). |
 | `clock` | `defaultClock`         | Time source for `ttl`, for tests.                                                                                                    |
+
+### `promisepilot/cache`
+
+Exports `memoizeAsync`, `AbortError` and the `MemoizeOptions`, `MemoizedFn` and `CacheStatus`
+types. Not re-exported from `promisepilot`.
+
+#### `memoizeAsync(fn, opts?)`
+
+Calls `fn(...args, signal)` once per key and remembers successful results. `fn` may leave out the
+`signal` parameter (as with `debounceAsync`); a function with optional or rest parameters must
+declare it.
+
+| Option                 | Default                | Meaning                                                                                                    |
+| ---------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `key`                  | `JSON.stringify(args)` | `(...args) => unknown`: any `Map` key (compared with SameValueZero), so `(user) => user` keys by identity. |
+| `ttl`                  | `Infinity`             | How long a result is **fresh** after its call settled, ms.                                                 |
+| `staleWhileRevalidate` | `0`                    | How long after `ttl` a result is served **stale** while one background refresh runs, ms.                   |
+| `maxKeys`              | `1000`                 | Most settled keys kept (an integer ≥ 1 or `Infinity`); over it, least recently used are dropped.           |
+| `clock`                | `Date.now`             | Time source, for tests; only `now()` is used.                                                              |
+
+Invalid options throw `RangeError` (`Invalid ttl`, …) from `memoizeAsync()`. A call of the
+returned function (`MemoizedFn`), `(...args, signal?)`:
+
+- rejects with `AbortError` before anything else when `signal` is already aborted;
+- rejects with the error when the key cannot be computed (a throwing `key`, `JSON.stringify` of a
+  `bigint` or a cycle); it never throws synchronously;
+- with a **fresh** value, resolves with it; with a **stale** one, resolves with it at once and
+  starts one background refresh unless a call for the key is in flight; with a call in flight,
+  joins it; otherwise (missing or **expired**) calls `fn` with this caller's arguments;
+- counts as use of the key; so does the end of the key's call when the key keeps a value.
+
+Callers that wait for one call are its **waiters**. A waiter whose signal aborts rejects with
+`AbortError` at once (its listener removed); when no waiter is left, the call's signal aborts with
+the last waiter's `AbortError`, the key is released and the call's late result ignored. Callers
+without a signal and background refreshes never leave. Errors are never cached; a failed
+background refresh is swallowed and keeps the stale value until it expires. Settled keys over
+`maxKeys` are dropped least recently used first when a call settles; keys with a call in flight
+never are, so `size` may exceed `maxKeys` while calls are in flight. Expired keys are dropped on
+use, by a sweep at most once per `ttl + staleWhileRevalidate` ms, and by `size`. `this` is not
+forwarded. Members:
+
+- `delete(...args)`: forgets the key's value and call in flight; waiters still get that call's
+  result, which is not stored. A background refresh nobody waits for is aborted with `AbortError`.
+- `clear()`: `delete` for every key.
+- `status(...args)`: `'fresh'`, `'stale'` (also while its refresh runs), `'pending'` (a call would
+  join the call in flight) or `undefined` (a call would call `fn`). Touches nothing.
+- `size`: number of live entries (fresh, stale, in flight).
+
+A trailing `AbortSignal` passed to `delete` or `status` is ignored, like in a call.
 
 ### `promisepilot/breaker`
 

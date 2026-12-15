@@ -42,3 +42,36 @@ A dependency update that changes a competitor's size fails `compare --check` unt
 regenerated in that PR, which is the point. CI gets slower by one `size-limit` run over about a
 dozen entries. The README's "Why" loses its implied claim that other libraries leak listeners
 unless a measurement shows one does.
+
+## Implementation notes (issue #60)
+
+Decisions taken while building `bench/compare/`, within the decision above:
+
+- **Node version as its major only** (`Node 24`). CI's `setup-node` with `node-version: 24` picks
+  the latest 24.x, so a full version in the generated blocks would make `--check` fail on every
+  Node patch release. promisepilot's own version is not printed either (a version PR would make
+  the table stale); its row is "this commit's build".
+- **Signal kinds**: "per call", "per instance" (`p-throttle`, `p-debounce`: one signal given when
+  the throttled or debounced function is created) and "no". A per-instance signal is the only one
+  such a library has, so the behaviour scenarios abort it, and they show what follows from it
+  (every pending call rejects; for `p-debounce`, every later call too). "—" (with the library's
+  note as a footnote) is used only where the operation takes no signal at all; that includes
+  promisepilot's `debounceAsync`, whose callers cancel with `cancel()` and whose `fn` gets a
+  signal, but which takes no caller signal.
+- **Composition** is a count of three parts (backoff, queued attempt, running attempt) on the
+  concurrency rows. The attempt uses the signal the library hands it, or the outer signal by
+  closure where it hands none (as `p-retry`'s docs advise); bottleneck's `failed` handler stops
+  retrying once that signal aborted. Without the closure, a library with no signal could not
+  stop even a running attempt that cooperates.
+- **Size**: the rate-limit row uses the `createLimiter` entry (the rate limit is part of it), and
+  bottleneck's size cell shows `bottleneck/light` in parentheses. The entries `console.log` the
+  import, so promisepilot's numbers are a few bytes above the `size-limit` budgets of the same
+  functions, which use `import: "{ … }"`.
+- **Listeners left** use operations that succeed (a sequential loop of 10 000 calls; concurrent
+  tasks for the limiters; bursts of 100 calls for debounce), so a retry library that only listens
+  during a backoff adds none.
+- **Timing**: waits of 500 ms, aborts 50 ms in; a result is an order of events (a flag set when
+  the wait ends), never a measured duration. The timed scenarios run side by side; the listener
+  counts, which patch `AbortSignal.prototype`, run one at a time.
+- A change of promisepilot's own size also makes `--check` fail: run `compare --write` in the PR
+  that changes it.

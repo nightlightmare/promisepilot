@@ -38,9 +38,9 @@ if (res.ok) console.log(await res.json())
 
 ## Why
 
-You probably have `p-retry`, `p-limit`, `p-queue`, `lodash.debounce`, a hand-written `sleep` and a `withTimeout` helper in the same project. They don't share cancellation semantics, some leave abort listeners behind on long-lived signals, a timeout usually doesn't cancel the work it gave up on, and a promise-unaware debounce lets a stale search response overwrite a fresh one. `promisepilot` replaces them with primitives that share one model:
+You probably have `p-retry`, `p-limit`, `p-queue`, `lodash.debounce`, a hand-written `sleep` and a `withTimeout` helper in the same project. They don't share cancellation semantics: some take a signal per call, some one per instance and some none at all, so one abort does not always reach a retry's backoff, the queued attempt and the running one ([Comparison](#comparison)); a timeout usually doesn't cancel the work it gave up on, and a promise-unaware debounce lets a stale search response overwrite a fresh one. `promisepilot` replaces them with primitives that share one model:
 
-- **`AbortSignal` everywhere.** Every function takes a `signal`; every wait (backoff, queue, timeout, sleep) stops immediately when it aborts, and every listener is removed when the operation settles.
+- **`AbortSignal` everywhere.** Retries, limiters, timeouts and `sleep` take a `signal` per call, and debounced and throttled functions hand `fn` one that aborts when its invocation is superseded or cancelled; every wait (backoff, queue, timeout, sleep) stops immediately when it aborts, and every listener is removed when the operation settles.
 - **Composable.** Wrappers return functions with the same signature.
 - **Predictable errors.** `AbortError`, `TimeoutError`, `RetryError` (with every attempt), `StopRetry` and `QueueClearedError`.
 - **Deterministic tests.** Time (`clock`) and randomness (`random`) are injectable.

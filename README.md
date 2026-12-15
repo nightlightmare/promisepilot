@@ -395,7 +395,9 @@ and is never part of the key.
 callers already waiting still get the call in flight, its result is not stored, and the next call
 starts afresh. `getUser.status('42')` tells what a call would do (`'fresh'`, `'stale'`, `'pending'`
 for joining a call in flight, `undefined` for calling `fn`) without counting as use;
-`getUser.size` counts live entries.
+`getUser.size` counts live entries. To see hit rates in logs or traces, wrap it with
+[`observeMemoized`](#observability): every call then reports whether it was a hit, stale, a join
+or a miss.
 
 > **On a server, a memoized function at module scope is shared by every request.** Make sure the
 > key includes whatever separates users (a tenant or user id, an auth scope), or create the
@@ -555,25 +557,27 @@ when what they describe ends, with its measured `promisepilot.duration_ms`; `tim
 | `observeLimiter(limiter, observer, opts?)`    | one, when `fn` starts                       | `queue`: from `run` to the start of `fn`      |
 | `observeKeyedLimiter(keyed, observer, opts?)` | as the limiter; `get(key)` is observed too  | `queue`                                       |
 | `observeBreaker(breaker, observer, opts?)`    | one; none when the breaker refuses the call | none                                          |
+| `observeMemoized(memoized, observer, opts?)`  | none                                        | none                                          |
 
 Attributes are flat strings, numbers and booleans, ready for any OpenTelemetry API:
 
-| Attribute                    | On                            | Value                                                                 |
-| ---------------------------- | ----------------------------- | --------------------------------------------------------------------- |
-| `promisepilot.source`        | every event                   | `retry`, `hedge`, `limiter`, `keyed_limiter`, `breaker` (and `fetch`) |
-| `promisepilot.name`          | every event                   | the observer's `name` option, if given                                |
-| `promisepilot.key`           | every event (keyed limiter)   | `keyAttribute(key)`, only if you give one: keys may be personal data  |
-| `promisepilot.breaker.state` | `start` (breaker)             | the state at the call                                                 |
-| `promisepilot.wait.kind`     | `wait`                        | `queue` or `backoff`                                                  |
-| `promisepilot.attempt`       | `attempt`                     | 1-based attempt number                                                |
-| `promisepilot.attempts`      | `finish`                      | attempts started                                                      |
-| `promisepilot.duration_ms`   | `wait`, `attempt`, `finish`   | measured duration (`finish`: since `start`)                           |
-| `promisepilot.outcome`       | `attempt`, `finish`           | `success`, `error`, `aborted`, `timeout` or `rejected`                |
-| `error.type`                 | failed `attempt` and `finish` | the error's `name`, or a thrown `Response`'s status (`'503'`)         |
-| `http.request.method`        | `start` (fetch)               | upper-case method                                                     |
-| `server.address`             | `start` (fetch)               | host name of the URL (never the full URL)                             |
-| `server.port`                | `start` (fetch)               | port, `443`/`80` by default                                           |
-| `http.response.status_code`  | `attempt`, `finish` (fetch)   | status of the response, when one arrived                              |
+| Attribute                    | On                            | Value                                                                     |
+| ---------------------------- | ----------------------------- | ------------------------------------------------------------------------- |
+| `promisepilot.source`        | every event                   | `retry`, `hedge`, `limiter`, `keyed_limiter`, `breaker`, `cache`, `fetch` |
+| `promisepilot.name`          | every event                   | the observer's `name` option, if given                                    |
+| `promisepilot.key`           | every event (keyed limiter)   | `keyAttribute(key)`, only if you give one: keys may be personal data      |
+| `promisepilot.breaker.state` | `start` (breaker)             | the state at the call                                                     |
+| `promisepilot.cache.result`  | `start` (cache)               | `hit`, `stale`, `join` or `miss`, from `status` before the call           |
+| `promisepilot.wait.kind`     | `wait`                        | `queue` or `backoff`                                                      |
+| `promisepilot.attempt`       | `attempt`                     | 1-based attempt number                                                    |
+| `promisepilot.attempts`      | `finish`                      | attempts started                                                          |
+| `promisepilot.duration_ms`   | `wait`, `attempt`, `finish`   | measured duration (`finish`: since `start`)                               |
+| `promisepilot.outcome`       | `attempt`, `finish`           | `success`, `error`, `aborted`, `timeout` or `rejected`                    |
+| `error.type`                 | failed `attempt` and `finish` | the error's `name`, or a thrown `Response`'s status (`'503'`)             |
+| `http.request.method`        | `start` (fetch)               | upper-case method                                                         |
+| `server.address`             | `start` (fetch)               | host name of the URL (never the full URL)                                 |
+| `server.port`                | `start` (fetch)               | port, `443`/`80` by default                                               |
+| `http.response.status_code`  | `attempt`, `finish` (fetch)   | status of the response, when one arrived                                  |
 
 Outcomes are classified by the error's `name`: `AbortError` is `aborted`, `TimeoutError` is
 `timeout`, `BreakerOpenError` and `QueueClearedError` (refused without running) are `rejected`,
@@ -951,9 +955,9 @@ whenever a hedge is scheduled. Failed and aborted calls record nothing.
 
 ### `promisepilot/observe`
 
-Exports `observeRetry`, `observeHedge`, `observeLimiter`, `observeKeyedLimiter`, `observeBreaker`
-and the `PilotEvent`, `PilotAttributes`, `OnEvent`, `Observer`, `AttemptInfo` and `ObserveOptions`
-types. It is not re-exported from `promisepilot`. See [Observability](#observability) for the event
+Exports `observeRetry`, `observeHedge`, `observeLimiter`, `observeKeyedLimiter`, `observeBreaker`,
+`observeMemoized` and the `PilotEvent`, `PilotAttributes`, `OnEvent`, `Observer`, `AttemptInfo`
+and `ObserveOptions` types. It is not re-exported from `promisepilot`. See [Observability](#observability) for the event
 model.
 
 ```ts
@@ -993,6 +997,24 @@ and every other member, getters included, is the instance's own. `observeKeyedLi
   emit `start` and `finish` only.
 - An attempt still running when its operation settles (a running limiter task whose signal aborts,
   a hedge loser) ends with it; its late result is ignored.
+
+#### `observeMemoized(memoized, observer, opts?)`
+
+Returns a drop-in `MemoizedFn` (from [`promisepilot/cache`](#promisepilotcache)) of the same type:
+every call is an operation with source `cache` and no attempts or waits. Its `start` carries
+`promisepilot.cache.result`, read from `memoized.status(...args)` just before the call (without the
+caller signal): `'fresh'` → `hit`, `'stale'` → `stale`, `'pending'` → `join`, `undefined` → `miss`
+(also when the key cannot be computed: the call then rejects with that error). `finish` carries the
+outcome and duration; a caller abort, or an already aborted signal, finishes `aborted`. Background
+refreshes are not reported (no caller waits for them). `delete`, `clear`, `status` and a live
+`size` are the original's. It does not import `memoizeAsync`.
+
+```ts
+import { memoizeAsync } from 'promisepilot/cache'
+import { observeMemoized } from 'promisepilot/observe'
+
+const getUser = observeMemoized(memoizeAsync(fetchUser, { ttl: 60_000 }), log, { name: 'users' })
+```
 
 ### `promisepilot/distributed`
 

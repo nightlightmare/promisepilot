@@ -400,6 +400,31 @@ const checkFetch = async (m) => {
   })
   await assert.rejects(slow('https://example.com/'), m.TimeoutError)
 }
+// Fresh, stale (served at once while one refresh runs) and expired, on a clock the check moves.
+const checkCache = async (m) => {
+  let now = 0
+  const clock = { now: () => now, setTimeout: () => assert.fail('timer'), clearTimeout() {} }
+  let n = 0
+  const get = m.memoizeAsync(
+    async (id, signal) => {
+      assert.ok(signal instanceof AbortSignal)
+      return `${id}${++n}`
+    },
+    { ttl: 10, staleWhileRevalidate: 10, clock },
+  )
+  assert.deepEqual(await Promise.all([get('a'), get('a')]), ['a1', 'a1'])
+  assert.equal(get.status('a'), 'fresh')
+  now = 15
+  assert.equal(await get('a'), 'a1')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(await get('a'), 'a2')
+  now = 50
+  assert.equal(get.status('a'), undefined)
+  assert.equal(await get('a', new AbortController().signal), 'a3')
+  await assert.rejects(get('a', AbortSignal.abort()), m.AbortError)
+  get.clear()
+  assert.equal(get.size, 0)
+}
 const checks = {
   '.': async (m) => {
     await checkRetry(m)
@@ -424,6 +449,7 @@ const checks = {
   './testing': checkTesting,
   './observe': checkObserve,
   './fetch': checkFetch,
+  './cache': checkCache,
 }
 
 for (const [subpath, target] of Object.entries(pkg.exports)) {

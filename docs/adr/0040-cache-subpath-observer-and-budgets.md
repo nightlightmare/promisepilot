@@ -4,6 +4,7 @@
 - Date: 2026-12-15
 - Amends: ADR 36 (the `./observe` whole-subpath budget)
 - Design: `docs/design/stage-4.md` Q3, Q33–Q35
+- Amended by: ADR 43 (the measured `./cache` budgets: 0.95 kB and 1.0 kB)
 
 ## Context
 

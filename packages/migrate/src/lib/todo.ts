@@ -1,0 +1,49 @@
+/** Prefix of every comment the codemod writes (ADR 41, design Q43). */
+export const TODO_TAG = 'TODO(promisepilot-migrate):'
+
+/**
+ * One fixed message per kind, documented with its manual fix in the package README. The text is
+ * the comment's identity: a statement that already carries it gets no second copy.
+ */
+export const TODO_MESSAGES = {
+  'namespace-import':
+    '`import * as` is not converted: import the default export by name and run the codemod again',
+  're-export': 're-exports are not converted: re-export the promisepilot equivalent by hand',
+  'dynamic-import': 'dynamic import() is not converted: convert the code that uses it by hand',
+  require:
+    'this require() is not converted: use a top-level `const x = require(…)` or destructure it',
+  'type-only': "a type from the source package is kept: use promisepilot's types instead",
+  'debounce-fn-signal':
+    'fn now gets an AbortSignal as an extra last argument: check it has no optional or rest parameter',
+  'debounce-signal':
+    "the signal option was dropped: call the debounced function's cancel() when it aborts",
+  'debounce-after':
+    'pDebounce.promise with `after: true` has no promisepilot equivalent: kept as is',
+  'debounce-other': 'this use of p-debounce is not converted: rewrite it with debounceAsync by hand',
+} as const
+
+export type TodoKind = keyof typeof TODO_MESSAGES
+
+/** The text of a TODO line comment of `kind`, without the leading `//`. */
+export const todoText = (kind: TodoKind): string => ` ${TODO_TAG} ${TODO_MESSAGES[kind]}`
+
+const kindByMessage = new Map<string, TodoKind>(
+  Object.entries(TODO_MESSAGES).map(([kind, message]) => [message, kind as TodoKind]),
+)
+
+export interface TodoLocation {
+  kind: TodoKind
+  /** 1-based line in the transformed source. */
+  line: number
+}
+
+/** Every known TODO comment in `source`, in order. Comments edited by hand are not counted. */
+export function findTodos(source: string): TodoLocation[] {
+  const found: TodoLocation[] = []
+  source.split('\n').forEach((text, i) => {
+    const at = text.indexOf(`// ${TODO_TAG} `)
+    const kind = at < 0 ? undefined : kindByMessage.get(text.slice(at + TODO_TAG.length + 4).trim())
+    if (kind) found.push({ kind, line: i + 1 })
+  })
+  return found
+}

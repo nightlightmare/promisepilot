@@ -11,6 +11,7 @@ import {
   plan,
   readPackages,
   releaseTagsOf,
+  skippedPackages,
   tagOf,
 } from './release.mjs'
 
@@ -125,6 +126,20 @@ const CHANGELOG = `# promisepilot
 
 - First release.
 `
+
+describe('skippedPackages', () => {
+  it('lists the public packages still at 0.0.0', () => {
+    expect(
+      skippedPackages([
+        pkg('promisepilot'),
+        pkg('@promisepilot/migrate', { version: '0.0.0' }),
+        pkg('promisepilot-workspace', { version: '0.0.0', private: true }),
+      ]),
+    ).toEqual([
+      '@promisepilot/migrate@0.0.0: skipped (new package, waits for its first version PR)',
+    ])
+  })
+})
 
 describe('changelogSection', () => {
   it('returns the section of the given version without its heading', () => {

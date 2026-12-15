@@ -1,0 +1,39 @@
+{
+  // Type-checks the codemod's output fixtures against the workspace promisepilot (design Q58):
+  // generated code must be valid. Outputs with a TODO are excluded (they keep p-debounce code on
+  // purpose); test/fixtures.test.ts checks this list matches the outputs that contain one.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "jsx": "preserve",
+    "lib": ["ES2023", "DOM"],
+    "moduleDetection": "force",
+    "noUnusedLocals": false,
+    "noImplicitAny": false,
+    "noImplicitThis": false,
+    "isolatedDeclarations": false,
+    "declaration": false
+  },
+  "include": ["test/fixtures/**/*.output.*"],
+  "exclude": [
+    "test/fixtures/p-debounce/dynamic-import.output.js",
+    "test/fixtures/p-debounce/dynamic-import.output.ts",
+    "test/fixtures/p-debounce/import-with-other.output.ts",
+    "test/fixtures/p-debounce/named-unknown.output.js",
+    "test/fixtures/p-debounce/namespace.output.js",
+    "test/fixtures/p-debounce/optional-param.output.ts",
+    "test/fixtures/p-debounce/other-use.output.js",
+    "test/fixtures/p-debounce/other-use.output.ts",
+    "test/fixtures/p-debounce/promise-after.output.ts",
+    "test/fixtures/p-debounce/re-export.output.js",
+    "test/fixtures/p-debounce/reference-fn-cjs.output.js",
+    "test/fixtures/p-debounce/reference-fn.output.ts",
+    "test/fixtures/p-debounce/remove-declarator.output.js",
+    "test/fixtures/p-debounce/require-other.output.js",
+    "test/fixtures/p-debounce/require-other.output.ts",
+    "test/fixtures/p-debounce/signal.output.ts",
+    "test/fixtures/p-debounce/this-function.output.js",
+    "test/fixtures/p-debounce/type-only.output.ts"
+  ]
+}

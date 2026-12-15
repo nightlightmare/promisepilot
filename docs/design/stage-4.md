@@ -322,17 +322,17 @@ repository at `ec3644c`.
 
 - **Adopted:**
 
-  | `p-memoize` 9                              | `memoizeAsync`                                         |
-  | ------------------------------------------ | ------------------------------------------------------ |
-  | rejections never cached                    | same                                                   |
-  | concurrent calls share one call            | same                                                   |
-  | `cacheKey(args)`, default: first argument  | `key(...args)`, default `JSON.stringify(args)` (Q8)    |
-  | `pMemoizeClear(fn)`                        | `memoized.clear()`, plus `delete(...args)`             |
-  | `cache` (any sync or async storage)        | not offered: built-in LRU with `maxKeys`               |
-  | `shouldCache(value, ctx)`                  | not offered in 0.3.0                                   |
-  | `pMemoizeDecorator()`                      | not offered                                            |
-  | no expiry (bring an expiring cache)        | `ttl`, `staleWhileRevalidate`                          |
-  | no `AbortSignal`                           | per-caller signals; the shared call is cancelled when nobody waits |
+  | `p-memoize` 9                             | `memoizeAsync`                                                     |
+  | ----------------------------------------- | ------------------------------------------------------------------ |
+  | rejections never cached                   | same                                                               |
+  | concurrent calls share one call           | same                                                               |
+  | `cacheKey(args)`, default: first argument | `key(...args)`, default `JSON.stringify(args)` (Q8)                |
+  | `pMemoizeClear(fn)`                       | `memoized.clear()`, plus `delete(...args)`                         |
+  | `cache` (any sync or async storage)       | not offered: built-in LRU with `maxKeys`                           |
+  | `shouldCache(value, ctx)`                 | not offered in 0.3.0                                               |
+  | `pMemoizeDecorator()`                     | not offered                                                        |
+  | no expiry (bring an expiring cache)       | `ttl`, `staleWhileRevalidate`                                      |
+  | no `AbortSignal`                          | per-caller signals; the shared call is cancelled when nobody waits |
 
 - Why: the maintainer's feature list covers what `p-memoize` lacks; pluggable async storage
   would need its own design (serialization, shared in-flight state across processes) and can be
@@ -502,27 +502,28 @@ repository at `ec3644c`.
 
 - **Adopted:**
 
-  | `p-retry`                              | output                                                                          |
-  | -------------------------------------- | ------------------------------------------------------------------------------- |
-  | `pRetry(input, opts)`                  | `retry(fn, opts')`                                                              |
-  | `makeRetriable(fn, opts)`              | `retryable(fn, opts')`                                                          |
-  | inline `input` with no parameter       | unchanged                                                                       |
-  | inline `input` with one parameter `n`  | the parameter becomes `{ attempt: n }` (both are 1-based)                       |
-  | any other `input` expression `f`       | `({ attempt }) => f(attempt)` (evaluated per attempt, as before)                |
-  | `retries`, `factor`, `signal`          | same name                                                                       |
-  | `minTimeout` / `maxTimeout`            | `minDelay` / `maxDelay`                                                         |
-  | missing `retries`/`minTimeout`/`maxTimeout`/`randomize` | `retries: 10`, `minDelay: 1000`, `maxDelay: Infinity`, `jitter: 'none'` |
-  | `randomize: true` / `false`            | `jitter: 'full'` / `'none'`; any other expression: TODO                         |
-  | `maxRetryTime`                         | `totalTimeout` + TODO (it also aborts the running attempt and rejects with `TimeoutError`) |
-  | `shouldRetry(({ error, attemptNumber, retriesLeft }) => …)` with only those keys destructured | `(error, { attempt: attemptNumber, retriesLeft }) => …` |
-  | any other `shouldRetry`, `onFailedAttempt`, `shouldConsumeRetry`, `unref` | kept as is + TODO (the shape or timing differs, or there is no equivalent) |
-  | options that are not an object literal, or contain a spread | passed through + TODO listing the renames |
-  | `throw new AbortError(x)`              | `new StopRetry(…)`: a string `x` as the message, anything else as `{ cause: x }`; + TODO (`retry` rejects with the `StopRetry`, `p-retry` with the original error) |
-  | `instanceof AbortError` (p-retry's)    | `instanceof StopRetry`                                                          |
+  | `p-retry`                                                                                     | output                                                                                                                                                             |
+  | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+  | `pRetry(input, opts)`                                                                         | `retry(fn, opts')`                                                                                                                                                 |
+  | `makeRetriable(fn, opts)`                                                                     | `retryable(fn, opts')`                                                                                                                                             |
+  | inline `input` with no parameter                                                              | unchanged                                                                                                                                                          |
+  | inline `input` with one parameter `n`                                                         | the parameter becomes `{ attempt: n }` (both are 1-based)                                                                                                          |
+  | any other `input` expression `f`                                                              | `({ attempt }) => f(attempt)` (evaluated per attempt, as before)                                                                                                   |
+  | `retries`, `factor`, `signal`                                                                 | same name                                                                                                                                                          |
+  | `minTimeout` / `maxTimeout`                                                                   | `minDelay` / `maxDelay`                                                                                                                                            |
+  | missing `retries`/`minTimeout`/`maxTimeout`/`randomize`                                       | `retries: 10`, `minDelay: 1000`, `maxDelay: Infinity`, `jitter: 'none'`                                                                                            |
+  | `randomize: true` / `false`                                                                   | `jitter: 'full'` / `'none'`; any other expression: TODO                                                                                                            |
+  | `maxRetryTime`                                                                                | `totalTimeout` + TODO (it also aborts the running attempt and rejects with `TimeoutError`)                                                                         |
+  | `shouldRetry(({ error, attemptNumber, retriesLeft }) => …)` with only those keys destructured | `(error, { attempt: attemptNumber, retriesLeft }) => …`                                                                                                            |
+  | any other `shouldRetry`, `onFailedAttempt`, `shouldConsumeRetry`, `unref`                     | kept as is + TODO (the shape or timing differs, or there is no equivalent)                                                                                         |
+  | options that are not an object literal, or contain a spread                                   | passed through + TODO listing the renames                                                                                                                          |
+  | `throw new AbortError(x)`                                                                     | `new StopRetry(…)`: a string `x` as the message, anything else as `{ cause: x }`; + TODO (`retry` rejects with the `StopRetry`, `p-retry` with the original error) |
+  | `instanceof AbortError` (p-retry's)                                                           | `instanceof StopRetry`                                                                                                                                             |
 
   The README's general differences (promisepilot retries non-network `TypeError`s, honours
   `Retry-After`, rejects with `RetryError` when retries run out) are printed once in the summary
   rather than as a TODO at every call.
+
 - Why: Q41/Q42; `RetryError` and the `TypeError` rule apply to every call, so a TODO on each
   would bury the real ones.
 
@@ -530,20 +531,21 @@ repository at `ec3644c`.
 
 - **Adopted:**
 
-  | `p-limit`                                   | output                                                                |
-  | ------------------------------------------- | --------------------------------------------------------------------- |
-  | `const limit = pLimit(n)` / `pLimit({ concurrency: n })` | `const limit = createLimiter({ concurrency: n })`         |
-  | `rejectOnClear` option                      | dropped (`clear()` always rejects); TODO when it was not `true` and `clearQueue` is used |
-  | `limit(fn)`, `fn` an inline function with no parameters | `limit.run(fn)`                                           |
-  | `limit(fn, ...args)` or any other `fn`      | `limit.run(() => fn(...args))` (so `fn` never receives the signal)    |
-  | `limit.activeCount` / `limit.pendingCount`  | `limit.pending` / `limit.size`                                        |
-  | `limit.concurrency` (read)                  | unchanged                                                             |
-  | `limit.concurrency = n`                     | `limit.setConcurrency(n)` (only as an expression statement)           |
-  | `limit.clearQueue()`                        | `limit.clear()`                                                       |
-  | `limit.map(items, mapper)`, `mapper` an identifier, member chain or inline function | `Promise.all(Array.from(items, (item, index) => limit.run(() => mapper(item, index))))` |
-  | `limitFunction(fn, { concurrency })`        | `createLimiter({ concurrency }).wrap(fn)`                             |
-  | inline `pLimit(n)(fn)`                      | `createLimiter({ concurrency: n }).run(…)` as above                   |
-  | a limiter bound with `let` and reassigned, or used any other way (passed, returned, exported, `limit.map` with another mapper) | the whole binding stays + TODO on its creation |
+  | `p-limit`                                                                                                                      | output                                                                                   |
+  | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+  | `const limit = pLimit(n)` / `pLimit({ concurrency: n })`                                                                       | `const limit = createLimiter({ concurrency: n })`                                        |
+  | `rejectOnClear` option                                                                                                         | dropped (`clear()` always rejects); TODO when it was not `true` and `clearQueue` is used |
+  | `limit(fn)`, `fn` an inline function with no parameters                                                                        | `limit.run(fn)`                                                                          |
+  | `limit(fn, ...args)` or any other `fn`                                                                                         | `limit.run(() => fn(...args))` (so `fn` never receives the signal)                       |
+  | `limit.activeCount` / `limit.pendingCount`                                                                                     | `limit.pending` / `limit.size`                                                           |
+  | `limit.concurrency` (read)                                                                                                     | unchanged                                                                                |
+  | `limit.concurrency = n`                                                                                                        | `limit.setConcurrency(n)` (only as an expression statement)                              |
+  | `limit.clearQueue()`                                                                                                           | `limit.clear()`                                                                          |
+  | `limit.map(items, mapper)`, `mapper` an identifier, member chain or inline function                                            | `Promise.all(Array.from(items, (item, index) => limit.run(() => mapper(item, index))))`  |
+  | `limitFunction(fn, { concurrency })`                                                                                           | `createLimiter({ concurrency }).wrap(fn)`                                                |
+  | inline `pLimit(n)(fn)`                                                                                                         | `createLimiter({ concurrency: n }).run(…)` as above                                      |
+  | a limiter bound with `let` and reassigned, or used any other way (passed, returned, exported, `limit.map` with another mapper) | the whole binding stays + TODO on its creation                                           |
+
 - Why: every row keeps behaviour: `Array.from` with a mapper is exactly `p-limit`'s own `map`, and
   `mapLimit` is not (it has its own limit). Synchronous `fn`s still work at run time
   (`limiter.run` wraps the call), though TypeScript then asks for a promise.
@@ -552,16 +554,17 @@ repository at `ec3644c`.
 
 - **Adopted:**
 
-  | `p-throttle`                                  | output                                                          |
-  | --------------------------------------------- | --------------------------------------------------------------- |
-  | `const throttle = pThrottle({ limit, interval })` | `const throttle = createLimiter({ rate: { limit, interval } })` |
-  | `throttle(fn)`                                | `throttle.wrap(fn)`                                             |
-  | inline `pThrottle(opts)(fn)`                  | `createLimiter({ rate: … }).wrap(fn)`                           |
-  | `strict` (either value)                       | dropped; promisepilot's window is always sliding (= `strict: true`); the non-strict difference is a summary note |
-  | `signal`, `onDelay`, `weight`                 | binding kept + TODO (no equivalent)                             |
-  | options not an object literal                 | binding kept + TODO                                             |
-  | `.isEnabled`, `.queueSize`, `.abort` on a throttled function bound with `const` | TODO at the use |
-  | the throttle binding used any other way       | binding kept + TODO                                             |
+  | `p-throttle`                                                                    | output                                                                                                           |
+  | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+  | `const throttle = pThrottle({ limit, interval })`                               | `const throttle = createLimiter({ rate: { limit, interval } })`                                                  |
+  | `throttle(fn)`                                                                  | `throttle.wrap(fn)`                                                                                              |
+  | inline `pThrottle(opts)(fn)`                                                    | `createLimiter({ rate: … }).wrap(fn)`                                                                            |
+  | `strict` (either value)                                                         | dropped; promisepilot's window is always sliding (= `strict: true`); the non-strict difference is a summary note |
+  | `signal`, `onDelay`, `weight`                                                   | binding kept + TODO (no equivalent)                                                                              |
+  | options not an object literal                                                   | binding kept + TODO                                                                                              |
+  | `.isEnabled`, `.queueSize`, `.abort` on a throttled function bound with `const` | TODO at the use                                                                                                  |
+  | the throttle binding used any other way                                         | binding kept + TODO                                                                                              |
+
 - Why: one `pThrottle()` instance shares its budget across functions, and one limiter shared
   through `.wrap` does exactly that.
 
@@ -569,17 +572,19 @@ repository at `ec3644c`.
 
 - **Adopted:**
 
-  | `p-debounce`                                  | output                                                         |
-  | --------------------------------------------- | -------------------------------------------------------------- |
-  | `pDebounce(fn, wait)`, `fn` an inline function with fixed parameters (no default, optional or rest) | `debounceAsync(fn, wait)` |
-  | `pDebounce(fn, wait)`, any other `fn`         | `debounceAsync(fn, wait)` + TODO (`fn` now gets an `AbortSignal` as an extra last argument; check it has no optional or rest parameter) |
-  | `{ before: true }`                            | `{ leading: true, trailing: false }`                           |
-  | `{ before: false }` or no options             | nothing                                                        |
-  | `signal`                                      | dropped + TODO (abort → `debounced.cancel()`)                  |
-  | `pDebounce.promise(fn)`                       | `dedupe(fn, { key: () => '' })`                                |
-  | `pDebounce.promise(fn, { after: true })`      | kept + TODO (no equivalent)                                    |
+  | `p-debounce`                                                                                        | output                                                                                                                                  |
+  | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+  | `pDebounce(fn, wait)`, `fn` an inline function with fixed parameters (no default, optional or rest) | `debounceAsync(fn, wait)`                                                                                                               |
+  | `pDebounce(fn, wait)`, any other `fn`                                                               | `debounceAsync(fn, wait)` + TODO (`fn` now gets an `AbortSignal` as an extra last argument; check it has no optional or rest parameter) |
+  | `{ before: true }`                                                                                  | `{ leading: true, trailing: false }`                                                                                                    |
+  | `{ before: false }` or no options                                                                   | nothing                                                                                                                                 |
+  | `signal`                                                                                            | dropped + TODO (abort → `debounced.cancel()`)                                                                                           |
+  | `pDebounce.promise(fn)`                                                                             | `dedupe(fn, { key: () => '' })`                                                                                                         |
+  | `pDebounce.promise(fn, { after: true })`                                                            | kept + TODO (no equivalent)                                                                                                             |
+
   The summary notes that a newer invocation aborts the one still running (its callers get the
   newer result), the intended difference.
+
 - Why: ADR 12: `debounceAsync` calls `fn(...args, signal)`; a function with an optional parameter
   would receive the signal in it, which the codemod cannot rule out for a reference.
 
@@ -604,8 +609,9 @@ repository at `ec3644c`.
     skipped;
   - `--run-in-band`: one process (debugging);
   - `--force`: run on a dirty git tree (Q54);
+  - `--silent`: no progress lines, only the summary;
   - `--help`, `--version`.
-  Parsed with `node:util` `parseArgs` (no dependency); unknown flags are a usage error.
+    Parsed with `node:util` `parseArgs` (no dependency); unknown flags are a usage error.
 - Why: the jscodeshift flags users know, minus the ones that do not apply (`--transform`).
 
 ### Q52. How is the parser chosen?
@@ -726,7 +732,7 @@ repository at `ec3644c`.
   5. **Composition**: retry around a limited call, of the same family (`p-retry` + `p-limit`,
      `bottleneck`'s own retry via its `failed` event, promisepilot's `retry` + `createLimiter`):
      one abort of the outer call stops the backoff, the queued task and the running attempt.
-  A cell that does not apply (no signal support) reads "—" with a footnote.
+     A cell that does not apply (no signal support) reads "—" with a footnote.
 - Why: these are the spec's four axes (size, cancellation, leaks, composition), each defined as
   something a script can measure.
 
@@ -784,10 +790,10 @@ repository at `ec3644c`.
   3. `03-migrate-package-cli`: package, CLI, shared transform helpers, `p-debounce` pass.
   4. `04-migrate-p-retry`, 5. `05-migrate-p-limit`, 6. `06-migrate-p-throttle` (each depends
      on 03 only, whose helpers classify a binding's uses; they run in parallel).
-  7. `07-migrate-first-publish`: `Needs: maintainer` (depends on 03).
-  8. `08-bench-bottleneck`: throughput with bottleneck (independent).
-  9. `09-comparison-table`: compare script, README table, CI check (independent).
-  10. `10-comparison-memoize-row`: the `p-memoize` row (depends on 01 and 09).
+  5. `07-migrate-first-publish`: `Needs: maintainer` (depends on 03).
+  6. `08-bench-bottleneck`: throughput with bottleneck (independent).
+  7. `09-comparison-table`: compare script, README table, CI check (independent).
+  8. `10-comparison-memoize-row`: the `p-memoize` row (depends on 01 and 09).
 - Why: 01, 03, 08 and 09 can start at once; every draft is one PR-sized feature.
 
 ### Q71. What needs the maintainer?

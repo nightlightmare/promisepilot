@@ -244,6 +244,27 @@ function observeLimiter(limiter: Limiter, observer: Observer, opts?: ObserveOpti
 function observeKeyedLimiter<Key>(limiter: KeyedLimiter<Key>, observer: Observer,
   opts?: ObserveOptions & { keyAttribute?: (key: Key) => string | undefined }): KeyedLimiter<Key>;
 function observeBreaker(breaker: Breaker, observer: Observer, opts?: ObserveOptions): Breaker;
+function observeMemoized<A extends unknown[], T>(memoized: MemoizedFn<A, T>, observer: Observer,
+  opts?: ObserveOptions): MemoizedFn<A, T>;  // stage 4; source 'cache'
+
+// ---------- Cache (stage 4, promisepilot/cache; not re-exported from the root) ----------
+interface MemoizeOptions<A extends unknown[]> {
+  key?: (...args: A) => unknown;       // Map key (SameValueZero); default JSON.stringify(args)
+  ttl?: number;                        // ms a result is fresh after it settled; default Infinity
+  staleWhileRevalidate?: number;       // ms after ttl a stale result is served while refreshing; default 0
+  maxKeys?: number;                    // default 1000; over it, settled entries are dropped LRU first
+  clock?: Clock;                       // only now() is used: no timers
+}
+type CacheStatus = 'fresh' | 'stale' | 'pending';
+type MemoizedFn<A extends unknown[], T> = ((...args: [...A, signal?: AbortSignal]) => Promise<T>) & {
+  delete(...args: A): void;            // forget the key; waiters still get a call in flight
+  clear(): void;                       // delete every key
+  status(...args: A): CacheStatus | undefined; // no LRU touch, no call
+  readonly size: number;               // live entries (fresh, stale, in flight)
+};
+function memoizeAsync<A extends unknown[], T>(
+  fn: (...args: [...A, AbortSignal]) => Promise<T>, opts?: MemoizeOptions<A>): MemoizedFn<A, T>;
+// plus ADR 12's overloads for fn without parameters and fn without a signal parameter
 
 // ---------- Distributed rate limit (stage 3, promisepilot/distributed; not re-exported from the root) ----------
 interface RateRule { limit: number; interval: number }  // sliding window, as rate: { limit, interval }
@@ -340,7 +361,10 @@ packages/promisepilot/
 │  │  └─ hedge.ts          # hedge, hedged (stage 2)
 │  ├─ observe/
 │  │  ├─ emit.ts           # operation ids, event construction, outcome classification (stage 3)
-│  │  └─ observers.ts      # observeRetry, observeHedge, observeLimiter, observeKeyedLimiter, observeBreaker
+│  │  └─ observers.ts      # observeRetry, observeHedge, observeLimiter, observeKeyedLimiter, observeBreaker,
+│  │                       # observeMemoized (stage 4)
+│  ├─ cache/
+│  │  └─ memoize.ts        # memoizeAsync (stage 4)
 │  ├─ fetch/
 │  │  └─ fetch.ts          # createFetch (stage 3)
 │  ├─ distributed/
@@ -351,7 +375,7 @@ packages/promisepilot/
 │  └─ index.ts
 ├─ test/, bench/, scripts/smoke.mjs, tsdown.config.ts, vitest.config.ts, tsconfig.json, CHANGELOG.md
 └─ package.json            # exports: ".", "./retry", "./limiter", "./timing", "./breaker", "./batch", "./hedge",
-                           #          "./observe", "./fetch", "./distributed", "./testing"
+                           #          "./observe", "./fetch", "./distributed", "./cache", "./testing"
 ```
 
 **Key decisions:**
@@ -361,8 +385,9 @@ packages/promisepilot/
 - **Rate limit** is implemented as a sliding window over timestamps, not a token bucket. This keeps the behavior predictable and matches how APIs describe their limits ("no more than N per interval"). Since stage 2 a token bucket is available as an opt-in rate strategy (`rate: tokenBucket(...)`, §10); both implement one small internal `RateStrategy` interface, and every limiter creates its own rate state from the spec it is given. Likewise `concurrency` takes a number or a `ConcurrencyStrategy` (`aimd(...)`, §10): every limiter creates its own adaptive state, which watches each task from its start and sets the limit.
 - **Priorities** are implemented with a binary heap; FIFO order is kept for equal priority (an insertion counter as the secondary key).
 - **Clock injection** allows testing without global fake timers and gives users the same tool.
-- **No Node APIs:** works in the browser, Deno, Bun, Workers.
-- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.25 kB (1.2 kB until ADR 25; ≤ 1.5 kB with `tokenBucket`, ≤ 1.6 kB with `aimd`), `createKeyedLimiter` ≤ 1.6 kB (with `createLimiter`), `createBreaker` ≤ 0.8 kB, `batch` ≤ 0.85 kB, `hedge` ≤ 0.7 kB, `hedged` ≤ 0.8 kB (stage-2 budgets: §10). The stage-3 subpaths `./observe`, `./fetch` and `./distributed` are not re-exported from the root and have their own budgets (§10, ADR 30); scoped packages have theirs, measured with their peers external except the core code they import. A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
+- **No Node APIs:** works in the browser, Deno, Bun, Workers. (`@promisepilot/migrate` is a Node
+  command-line tool, not a library, and is the one exception; ADR 41.)
+- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.25 kB (1.2 kB until ADR 25; ≤ 1.5 kB with `tokenBucket`, ≤ 1.6 kB with `aimd`), `createKeyedLimiter` ≤ 1.6 kB (with `createLimiter`), `createBreaker` ≤ 0.8 kB, `batch` ≤ 0.85 kB, `hedge` ≤ 0.7 kB, `hedged` ≤ 0.8 kB (stage-2 budgets: §10). The stage-3 subpaths `./observe`, `./fetch` and `./distributed` and the stage-4 subpath `./cache` are not re-exported from the root and have their own budgets (§10, ADR 30, ADR 40); scoped packages have theirs, measured with their peers external except the core code they import. A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
 
 ## 6. Test plan
 
@@ -394,6 +419,8 @@ packages/promisepilot/
 - **observers (stage 3):** every `start` has exactly one `finish`; attempts and waits are reported at their end with measured durations, 0 ms waits never; outcomes classify `AbortError`, `TimeoutError`, `BreakerOpenError`, `QueueClearedError`; a throwing `onEvent` changes nothing; `around` wraps every attempt and its exception fails that attempt; observed instances delegate every other member.
 - **createFetch (stage 3):** default retries only idempotent methods on retryable statuses and network errors; `Retry-After` is honoured; retried response bodies are cancelled; exhausted statuses resolve with the last response, exhausted errors reject with `RetryError`; a `ReadableStream` body is sent once; a `Request` input is cloned per attempt; `timeout` is per attempt and stops at the headers; the caller's signal still aborts a resolved body; every attempt goes through the limiter; dedupe joins only `GET`/`HEAD` with equal method, URL and headers, hands each caller a clone and aborts the shared call only when all callers aborted.
 - **distributed limiter (stage 3):** one `take` in flight per key per process; FIFO per key; an aborted waiter leaves at once and a start recorded for an aborted head goes to the next waiter; store errors reject (or run with `failOpen`); no timer while nobody waits. `memoryRateStore` and `redisStore` pass one shared `RateStore` contract suite.
+- **memoizeAsync (stage 4):** fresh values resolve without a call; stale values resolve at once and start one background refresh; expired and missing keys call `fn`; concurrent calls of a key share one call; an aborted caller rejects at once and the shared call goes on while others wait, and is aborted (with the last caller's `AbortError`) when nobody waits; an already aborted signal never calls or joins; errors are never cached and a failed refresh keeps the stale value; `maxKeys` drops settled entries LRU first and never one in flight; `delete`/`clear` forget keys, let waiters finish and abort unwaited refreshes; `status` and `size` touch nothing; options are validated; no timer is ever pending.
+- **@promisepilot/migrate (stage 4):** fixture pairs for every mapping of ADR 41 and `docs/design/stage-4.md` Q44–Q49 (ESM and CJS, `.js`/`.ts`/`.tsx`, aliases, shadowing, partial conversion); every output is a fixed point; outputs without a TODO type-check against the core; behaviour tests compare the p-* input with the promisepilot output on the trickiest mappings; the CLI's flags, git guard, summary and exit codes.
 - **debounce/throttle/latest/dedupe:**
   - only the last call is executed;
   - `share` and `reject` modes for superseded calls;
@@ -412,13 +439,14 @@ packages/promisepilot/
 - Observers (stage 3): with random operations (outcomes, waits, aborts), every `start` has exactly one `finish`, ids are unique, attempts are numbered 1..n, the events of one operation are in time order, and the observed result equals the unobserved one.
 - `createFetch` (stage 3): with random sequences of statuses, network errors and timeouts, attempts ≤ `retries + 1`, a method outside `retry.methods` is attempted once, every retried response body is cancelled, and the call settles exactly once as specified.
 - Distributed limiter (stage 3): with N simulated processes sharing one `memoryRateStore` and random arrivals and aborts, no window of `interval` ms holds more than `limit` starts, every task settles once, and no timer is left.
+- `memoizeAsync` (stage 4), against a reference model: with random calls over a few keys, outcomes, durations, caller aborts, `delete`, `clear` and clock advances, at most one call of `fn` is in flight per key; a caller gets a value `fn` produced for its key that settled at most `ttl + staleWhileRevalidate` ms earlier, or an error from a call it waited on; every caller settles once; a shared signal aborts exactly when its last waiter left or its unwaited key was deleted; settled entries never exceed `maxKeys` after a call; no timer is pending.
 
 ### 6.3 Leaks and reliability
 
 - Listener leak test: wrap `AbortSignal.prototype.addEventListener` and `removeEventListener` with a counter, run 10 000 operations with one long-lived signal; the difference must be 0.
 - Unhandled rejections test: a global `unhandledRejection` handler fails the test. All cancellation paths are covered.
 - Memory test (Node, `--expose-gc`): after 100 000 tasks through the limiter, the heap returns to its initial level ±5 %; the same after 100 000 tasks over 25 000 keys of a keyed limiter, all of them dropped; the same for the distributed limiter's per-key queues and `@promisepilot/otel`'s open-span map (stage 3).
-- The listener-leak and unhandled-rejection tests also cover `createFetch` (with native `AbortSignal.any`), the distributed limiter and every observer (stage 3).
+- The listener-leak and unhandled-rejection tests also cover `createFetch` (with native `AbortSignal.any`), the distributed limiter and every observer (stage 3), and `memoizeAsync` with failed and cancelled refreshes and cancelled shared calls (stage 4); the memory test also runs 100 000 distinct keys through `memoizeAsync` with `maxKeys: 1000`.
 
 ### 6.4 Compatibility and CI
 
@@ -429,7 +457,9 @@ packages/promisepilot/
 
 ### 6.5 Benchmarks
 
-Limiter throughput against `p-limit` and `p-queue` on 100 000 micro-tasks; overhead of `retry` without errors against a direct call. Goal: overhead no higher than `p-queue`'s.
+Limiter throughput against `p-limit`, `p-queue` and `bottleneck` (stage 4) on 100 000 micro-tasks; overhead of `retry` without errors against a direct call. Goal: overhead no higher than `p-queue`'s. Throughput is machine-dependent: it is run by hand and recorded in `docs/benchmarks.md`.
+
+Comparison (stage 4, ADR 42): `pnpm --filter promisepilot compare` measures, for promisepilot and `p-retry`, `p-limit`, `p-queue`, `p-throttle`, `p-debounce`, `p-memoize` and `bottleneck`, the min+gzip size of the typical import, `AbortSignal` support, whether an abort during a wait rejects at once and frees the place, abort listeners left after 10 000 operations on one signal, and whether one abort crosses a retry-around-limiter composition. `--write` regenerates the tables in `README.md` and `docs/benchmarks.md`; CI runs `--check`.
 
 ## 7. README for GitHub
 
@@ -564,6 +594,7 @@ MIT © Your Name
     "./observe": { "types": "./dist/observe.d.ts", "import": "./dist/observe.js", "require": "./dist/observe.cjs" },
     "./fetch":   { "types": "./dist/fetch.d.ts",   "import": "./dist/fetch.js",   "require": "./dist/fetch.cjs" },
     "./distributed": { "types": "./dist/distributed.d.ts", "import": "./dist/distributed.js", "require": "./dist/distributed.cjs" },
+    "./cache":   { "types": "./dist/cache.d.ts",   "import": "./dist/cache.js",   "require": "./dist/cache.cjs" },
     "./testing": { "types": "./dist/testing.d.ts", "import": "./dist/testing.js", "require": "./dist/testing.cjs" }
   }
 }
@@ -578,9 +609,11 @@ The real `exports` keep the nested `import`/`require` layout with separate `.d.t
 | `@promisepilot/redis` | `redisStore` | `promisepilot >=0.2.0 <1` |
 | `@promisepilot/otel` | `otelObserver` | `promisepilot`, `@opentelemetry/api ^1.9.0` |
 | `@promisepilot/react` | `useDebouncedAsync`, `useLatestAsync` | `promisepilot`, `react >=18` |
+| `@promisepilot/migrate` (stage 4) | bin `promisepilot-migrate`, `./transform` | none; runtime dependency `jscodeshift ^17.4.1` |
 
 Each has `publishConfig: { access: "public", provenance: true }`, `sideEffects: false`, ESM + CJS with types, `engines.node >= 20`, its own README and CHANGELOG, and no runtime
-`dependencies`. The npm organization `promisepilot` is created by the maintainer, who also does the
+`dependencies`. The exception is `@promisepilot/migrate`, a command-line tool that no app imports:
+it depends on `jscodeshift`, ships its transform as CommonJS, and runs on Node only (ADR 41). The npm organization `promisepilot` is created by the maintainer, who also does the
 first publish of each scoped package and adds its trusted publisher (ADR 29).
 
 The `p-limit` and `p-retry` keywords help people find the package when migrating. This is acceptable practice, but the README must not present the package as either of them.
@@ -936,11 +969,104 @@ implemented.**
   by the first `run`, only the latest `run` touches state, and how the budgets and React 18 tests
   are run.
 
-### Stage 4: promotion
+### Stage 4: cache, codemod, comparison
 
-- An article "Why your debounce returns stale results" with an interactive demo of the race.
-- A comparison table with p-* and bottleneck (size, cancellation, leaks, composition) with reproducible benchmarks in the repository.
-- A codemod (`npx @promisepilot/migrate`, bin `promisepilot-migrate`, in `packages/migrate`; decided in the stage-3 pass) on jscodeshift to replace `p-retry` and `p-limit` automatically.
+Designed in a grilling pass (`docs/design/stage-4.md`, Q1–Q71; ADRs 39–42); the decisions below
+are final. Implementation slices are drafted in `.scratch/stage-4/`. The release is core `0.3.0`
+(the cache feature) and `@promisepilot/migrate` `0.1.0`; the comparison changes only unpublished
+files. Shared rules: those of stage 3 (one feature per release, the same test bar, 100 % coverage
+per package, spec/ADR/glossary/README/changeset updates). Not in this stage: the article "Why your
+debounce returns stale results" and its demo (outside the workspace), and codemod transforms for
+`p-queue`, `p-map`, `p-timeout` and `delay`.
+
+#### Cache (`promisepilot/cache`)
+
+API in §4 (ADR 39, ADR 40). Not re-exported from the root.
+
+- `memoizeAsync(fn, opts)`: `fn` gets a shared signal as its last argument (ADR 12's overloads);
+  the memoized function takes `fn`'s arguments and an optional trailing caller signal, recognised
+  by `instanceof AbortSignal` and never part of the key. `key(...args)` returns any `Map` key;
+  default `JSON.stringify(args)`; a key that cannot be computed rejects the call.
+- A successful result is **fresh** for `ttl` ms after its call settled (default `Infinity`),
+  **stale** for the next `staleWhileRevalidate` ms (default `0`), then **expired**. Fresh:
+  resolve without a call. Stale: resolve at once with the stale value and start one background
+  refresh unless a call is in flight. In flight: join. Missing or expired: call `fn`.
+- At most one call per key is in flight; its callers are **waiters**. An aborted waiter rejects
+  at once with `AbortError` (listener removed); the call is aborted, with that last waiter's
+  `AbortError`, and its entry dropped only when no waiter is left. Callers without a signal and
+  background refreshes never leave. An already aborted signal rejects before anything else.
+- Errors are never cached: every waiter rejects, the key is released. A failed background
+  refresh is swallowed and the stale value stays until its own expiry.
+- `maxKeys` (default 1000): settled entries are dropped LRU first; entries in flight never are,
+  so `size` may exceed it. Calls count as use; `status`, `delete` and `size` do not.
+- No timers: expiry is checked on use, plus a sweep at most once per `ttl +
+  staleWhileRevalidate` ms; only `clock.now()` is used.
+- `delete(...args)` and `clear()` forget keys: waiters still get a call in flight, its result is
+  not stored, and an in-flight call nobody waits for is aborted. `status(...args)` is `'fresh'`,
+  `'stale'`, `'pending'` or `undefined`. `size` counts live entries.
+- Options are validated at creation (`ttl`, `staleWhileRevalidate` ≥ 0 or `Infinity`; `maxKeys`
+  an integer ≥ 1 or `Infinity`; `RangeError`). `this` is not forwarded; a recursive call with the
+  same key never settles. `dedupe` is unchanged. The README warns that a module-level memoized
+  function on a server is shared by every request.
+- `observeMemoized(memoized, observer, opts?)` in `promisepilot/observe`: a drop-in; each call is
+  an operation with source `cache` whose `start` carries `promisepilot.cache.result` (`hit`,
+  `stale`, `join`, `miss`, from `status` before the call), then one `finish`; background
+  refreshes are not reported.
+- Budgets: `memoizeAsync()` ≤ 0.9 kB, `./cache` whole ≤ 0.95 kB, `observeMemoized()` ≤ 0.85 kB,
+  `./observe` whole ≤ 2.85 kB (was 2.65 kB); the root budget is unchanged.
+- Compared with `p-memoize` 9: the same "rejections never cached" and concurrent sharing; a
+  different default key; `clear` and `delete` as methods; no pluggable or async storage,
+  `shouldCache` or decorator in `0.3.0` (addable later); added TTL, stale-while-revalidate,
+  signals and a bound.
+
+#### Codemod (`@promisepilot/migrate`)
+
+ADR 41. `npx @promisepilot/migrate [paths…]` (bin `promisepilot-migrate`, `packages/migrate`)
+rewrites `p-retry`, `p-limit`, `p-throttle` and `p-debounce` usage.
+
+- **Exact or TODO**: a construct is rewritten only when the result behaves the same; otherwise it
+  stays with `// TODO(promisepilot-migrate): <reason and fix>` on its statement. A limiter or
+  throttle binding converts completely or not at all. Differing defaults are written out
+  (`retries: 10, minDelay: 1000, maxDelay: Infinity, jitter: 'none'`). Differences that apply to
+  every call are printed once in the summary. Idempotent.
+- **Mappings** (full tables in `docs/design/stage-4.md` Q46–Q49): `pRetry`/`makeRetriable` →
+  `retry`/`retryable` with renamed options (`minTimeout` → `minDelay`, `maxTimeout` →
+  `maxDelay`, `randomize` → `jitter`, `maxRetryTime` → `totalTimeout` + TODO), the attempt number
+  as `{ attempt }`, `AbortError` → `StopRetry` (+ TODO); `pLimit(n)` → `createLimiter({
+  concurrency: n })` with `limit(fn, ...args)` → `limit.run(() => fn(...args))`, `activeCount` →
+  `pending`, `pendingCount` → `size`, `clearQueue()` → `clear()`, `concurrency = n` →
+  `setConcurrency(n)`, `limit.map` → `Promise.all(Array.from(items, …limit.run…))`,
+  `limitFunction` → `createLimiter(…).wrap`; `pThrottle({ limit, interval })` →
+  `createLimiter({ rate: { limit, interval } })` with `throttle(fn)` → `throttle.wrap(fn)`;
+  `pDebounce` → `debounceAsync` (`before: true` → `leading: true, trailing: false`),
+  `pDebounce.promise(fn)` → `dedupe(fn, { key: () => '' })`. Options without an equivalent
+  (`onFailedAttempt`, `shouldConsumeRetry`, `unref`, `signal` of p-throttle/p-debounce,
+  `onDelay`, `weight`, `after`) leave a TODO.
+- **Imports**: ESM and `require` sources (namespace imports, dynamic imports and re-exports get a
+  TODO); new names come from `'promisepilot'` in the file's module system, merged, aliased on a
+  clash; references are resolved through scope; a source import is removed once unused; type-only
+  uses keep their import with a TODO.
+- **CLI** (`node:util` `parseArgs`, jscodeshift's documented `Runner.run`): `--dry`, `--print`,
+  `--only <libs>`, `--parser <babel|ts|tsx|flow>` (default: per file, `ts`/`tsx`/`babel` by
+  extension), `--extensions`, `--ignore-pattern`, `--run-in-band`, `--force`, `--silent`,
+  `--help`, `--version`; paths default to `.`; `node_modules` and git-ignored files are skipped.
+  It refuses to write on a dirty git tree without `--force`, never edits `package.json`, prints a
+  summary (changed files, TODOs by kind with locations, source packages still imported, notes,
+  next steps) and exits `0`, `1` (a file failed) or `2` (usage error, dirty tree).
+- **Package**: runtime dependency `jscodeshift ^17.4.1` only; exports the bin and `./transform`
+  (CommonJS, for the jscodeshift CLI); Node ≥ 20; no size budget; fixture tests, idempotency,
+  type-checked outputs, behaviour tests against the real p-* packages, 100 % coverage; Node 20
+  smoke test of the built bin. Released by `scripts/release.mjs` from `0.0.0` with a minor
+  changeset. `Needs: maintainer`: publish `0.0.0` by hand and add the trusted publisher.
+
+#### Comparison with p-* and bottleneck
+
+ADR 42, §6.5. `bench/run.mjs` adds `bottleneck` to the limiter throughput suites (results by hand
+in `docs/benchmarks.md`). `bench/compare.mjs` generates the README table (one row per job and
+library: size, `AbortSignal`, abort while waiting, listeners left, composition) and the detailed
+tables in `docs/benchmarks.md` between `<!-- comparison:start -->`/`<!-- comparison:end -->`
+markers; CI fails when they are stale. Only measured cells; README prose claims nothing the table
+does not show.
 
 ### Metrics
 

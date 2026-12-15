@@ -1062,14 +1062,16 @@ rewrites `p-retry`, `p-limit`, `p-throttle` and `p-debounce` usage.
   smoke test of the built bin. Released by `scripts/release.mjs` from `0.0.0` with a minor
   changeset. `Needs: maintainer`: publish `0.0.0` by hand and add the trusted publisher.
 
-#### Comparison with p-* and bottleneck
+#### Comparison with p-* and bottleneck (implemented)
 
 ADR 42, §6.5. `bench/run.mjs` adds `bottleneck` to the limiter throughput suites (results by hand
 in `docs/benchmarks.md`). `bench/compare.mjs` generates the README table (one row per job and
 library: size, `AbortSignal`, abort while waiting, listeners left, composition) and the detailed
 tables in `docs/benchmarks.md` between `<!-- comparison:start -->`/`<!-- comparison:end -->`
 markers; CI fails when they are stale. Only measured cells; README prose claims nothing the table
-does not show.
+does not show. **The comparison is implemented** (`pnpm --filter promisepilot compare`, CI's
+`check` job runs `--check`); the `p-memoize` row follows `promisepilot/cache`, and the bottleneck
+throughput case is a separate slice.
 
 ### Metrics
 

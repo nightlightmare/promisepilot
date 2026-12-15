@@ -38,6 +38,8 @@ const rule = (width, align) =>
       ? `:${'-'.repeat(width - 2)}:`
       : '-'.repeat(width)
 
+const line = (cells) => `| ${cells.join(' | ')} |`
+
 /**
  * A Markdown table, padded the way the repository's formatter (oxfmt) pads it, so a generated
  * block passes `format:check` as is. `aligns` holds 'left', 'right' or 'center' per column.
@@ -46,7 +48,6 @@ export function table(headers, aligns, rows) {
   const widths = headers.map((h, i) =>
     Math.max(3, [...h].length, ...rows.map((r) => [...r[i]].length)),
   )
-  const line = (cells) => `| ${cells.join(' | ')} |`
   return [
     line(headers.map((h, i) => pad(h, widths[i], aligns[i]))),
     line(widths.map((w, i) => rule(w, aligns[i]))),

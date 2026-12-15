@@ -168,6 +168,7 @@
     "test:watch": "vitest",
     "coverage": "vitest run --coverage",
     "bench": "pnpm build && node bench/run.mjs",
+    "compare": "pnpm build && node bench/compare.mjs",
     "smoke": "node scripts/smoke.mjs",
     "size": "size-limit",
     "check:publish": "publint && attw --pack . --profile node16",

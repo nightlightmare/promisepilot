@@ -16,8 +16,8 @@ ADR 41.
     sliding-window note goes to the summary);
   - `throttle(fn)` → `throttle.wrap(fn)`; inline `pThrottle(opts)(fn)` →
     `createLimiter({ rate: … }).wrap(fn)`;
-  - `signal`, `onDelay`, `weight`, or options that are not an object literal → binding untouched
-    - TODO;
+  - `signal`, `onDelay`, `weight`, or options that are not an object literal → binding untouched,
+    with a TODO;
   - `.isEnabled`, `.queueSize`, `.abort` on a throttled function bound with `const` → TODO at the
     use; the throttle binding used any other way → untouched + TODO.
 

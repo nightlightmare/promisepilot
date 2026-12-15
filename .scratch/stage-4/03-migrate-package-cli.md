@@ -33,10 +33,10 @@ Spec: `docs/spec.md` §8 (packages table), §10 "Stage 4 → Codemod". Decisions
   comment from a message table (Q43), quote style detection (Q56).
 - `src/passes/p-debounce.ts`: every row of Q49.
 - `scripts/check-pack.mjs` (as react's, adapted: no `workspace:` range; `README.md`, `LICENSE`,
-  `dist/cli.js` with the shebang, `dist/transform.cjs`), `check:publish` = check-pack + `publint`
-  - `attw --pack . --profile node16`; `scripts/smoke.mjs` runs the built CLI with `--dry
-    --run-in-band` on a copied fixture directory and asserts the summary; `prepack` copies
-    `LICENSE`.
+  `dist/cli.js` with the shebang, `dist/transform.cjs`); `check:publish` runs check-pack, then
+  `publint`, then `attw --pack . --profile node16`; `scripts/smoke.mjs` runs the built CLI with
+  `--dry --run-in-band` on a copied fixture directory and asserts the summary; `prepack` copies
+  `LICENSE`.
 - CI: the `smoke` job's `node20` leg runs `node packages/migrate/scripts/smoke.mjs`; no Bun/Deno
   legs for this package (Q59). `pnpm -r size` skips it (no `size` script).
 

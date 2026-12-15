@@ -159,3 +159,8 @@
   one when retries run out.
 - **Joined call**: in `createFetch` with `dedupe`, concurrent `GET`/`HEAD` calls with the same key
   that share one underlying call; each caller gets its own clone of the response.
+- **Source package**: a library the codemod (`@promisepilot/migrate`) migrates from: `p-retry`,
+  `p-limit`, `p-throttle` or `p-debounce`. A **pass** holds one source package's rewrites.
+- **Exact rewrite**: a codemod rewrite after which the program behaves the same; anything else
+  stays as it was with a **TODO comment** (`// TODO(promisepilot-migrate): …`, one fixed message
+  per kind, never added twice).

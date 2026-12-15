@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-12-15
 - Design: `docs/design/stage-4.md` Q3–Q32
+- Amended by: ADR 43 (`maxKeys` applies when a call settles; recency; details)
 
 ## Context
 

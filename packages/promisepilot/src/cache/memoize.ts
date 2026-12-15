@@ -96,6 +96,7 @@ export function memoizeAsync<A extends unknown[], T>(
   let sweepAt = 0
 
   /** Removes a trailing caller signal from `args` and returns it. */
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- smaller here, minified
   const strip = (args: unknown[]) =>
     args.at(-1) instanceof AbortSignal ? (args.pop() as AbortSignal) : undefined
   const keyOf = (args: unknown[]) => (strip(args), key(...(args as A)))
@@ -143,7 +144,10 @@ export function memoizeAsync<A extends unknown[], T>(
         }
       }
     }
-    p.then((v) => end(1, v), () => end())
+    p.then(
+      (v) => end(1, v),
+      () => end(),
+    )
     resolve(new Promise<T>((r) => r(fn(...(args as A), c.signal))))
   }
 
@@ -167,23 +171,27 @@ export function memoizeAsync<A extends unknown[], T>(
     if (!e.c) start(k, e, args)
     const c = e.c!
     e.n = signal ? e.n! + 1 : Infinity
-    return !signal ? e.p! : new Promise<T>((resolve, reject) => {
-      const off = <V>(settle: (value: V) => void) => (value: V) => {
-        signal.removeEventListener('abort', leave)
-        settle(value)
-      }
-      const leave = off(() => {
-        const error = toAbortError(signal)
-        reject(error)
-        // The last waiter left: cancel the call and release its key at once.
-        if (!--e.n!) {
-          if (e.c == c) drop(k, e)
-          c.abort(error)
-        }
-      })
-      signal.addEventListener('abort', leave)
-      e.p!.then(off(resolve), off(reject))
-    })
+    return !signal
+      ? e.p!
+      : new Promise<T>((resolve, reject) => {
+          const off =
+            <V>(settle: (value: V) => void) =>
+            (value: V) => {
+              signal.removeEventListener('abort', leave)
+              settle(value)
+            }
+          const leave = off(() => {
+            const error = toAbortError(signal)
+            reject(error)
+            // The last waiter left: cancel the call and release its key at once.
+            if (!--e.n!) {
+              if (e.c == c) drop(k, e)
+              c.abort(error)
+            }
+          })
+          signal.addEventListener('abort', leave)
+          e.p!.then(off(resolve), off(reject))
+        })
   }
 
   return Object.defineProperty(
@@ -197,7 +205,7 @@ export function memoizeAsync<A extends unknown[], T>(
       },
       status: (...args: unknown[]): CacheStatus | undefined => {
         const e = cache.get(keyOf(args))
-        const age = now() - e?.t!
+        const age = now() - (e?.t as number)
         return age < ttl ? 'fresh' : age < life ? 'stale' : e?.c ? 'pending' : undefined
       },
     }),

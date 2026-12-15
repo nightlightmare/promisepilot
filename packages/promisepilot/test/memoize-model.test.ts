@@ -154,7 +154,8 @@ function runModel(
   }
   for (;;) {
     let next: (typeof queue)[number] | undefined
-    for (const e of queue) if (!next || e.at < next.at || (e.at == next.at && e.seq < next.seq)) next = e
+    for (const e of queue)
+      if (!next || e.at < next.at || (e.at == next.at && e.seq < next.seq)) next = e
     if (!next) break
     queue.splice(queue.indexOf(next), 1)
     now = next.at
@@ -174,10 +175,10 @@ describe('memoizeAsync: model-based properties', () => {
         ms,
         fc.oneof(fc.integer({ min: 1, max: 4 }), fc.constant(Infinity)),
         fc.array(op, { maxLength: 30 }),
-        fc.array(
-          fc.record({ duration: fc.integer({ min: 0, max: 30 }), ok: fc.boolean() }),
-          { minLength: 1, maxLength: 10 },
-        ),
+        fc.array(fc.record({ duration: fc.integer({ min: 0, max: 30 }), ok: fc.boolean() }), {
+          minLength: 1,
+          maxLength: 10,
+        }),
         async (ttl, staleWhileRevalidate, maxKeys, ops: Op[], outcomes: Outcome[]) => {
           const opts = { ttl, staleWhileRevalidate, maxKeys }
           const real = await runReal(ops, outcomes, opts)
@@ -186,10 +187,10 @@ describe('memoizeAsync: model-based properties', () => {
           expect(model.overfull).toBe(0)
           expect(real.timers).toBe(0)
           // Every caller settles exactly once.
-          for (const [i, o] of ops.entries()) {
-            if (o.kind == 'call') expect(real.settled.get(i)).toBe(1)
-          }
+          const callers = [...ops.keys()].filter((i) => ops[i]!.kind == 'call')
+          expect(callers.map((i) => real.settled.get(i))).toEqual(callers.map(() => 1))
           // Same calls of fn, shared-signal aborts, caller outcomes, statuses and sizes.
+          // oxlint-disable-next-line unicorn/no-array-sort -- sorts a copy; toSorted is ES2023
           expect([...real.log].sort()).toEqual([...model.log].sort())
         },
       ),

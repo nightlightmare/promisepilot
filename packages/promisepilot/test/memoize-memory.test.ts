@@ -23,12 +23,15 @@ describe('memoizeAsync memory', () => {
     }
     let now = 0
     const clock = { now: () => now, setTimeout: () => 0, clearTimeout: () => {} }
-    const m = memoizeAsync(async (k: string, _signal: AbortSignal) => ({ k, data: new Array(8) }), {
-      maxKeys: 1000,
-      ttl: 1000,
-      staleWhileRevalidate: 1000,
-      clock,
-    })
+    const m = memoizeAsync(
+      async (k: string, _signal: AbortSignal) => ({ k, data: Array.from({ length: 8 }) }),
+      {
+        maxKeys: 1000,
+        ttl: 1000,
+        staleWhileRevalidate: 1000,
+        clock,
+      },
+    )
     const round = async () => {
       // Fresh keys each round, in chunks; some callers bring a signal of their own.
       for (let chunk = 0; chunk < 100; chunk++) {

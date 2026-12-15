@@ -16,8 +16,9 @@ import { recorder } from './helpers/deferred'
 let clocks: TestClock[] = []
 afterEach(() => {
   // No timer is ever scheduled by memoizeAsync.
-  for (const clock of clocks) expect(clock.timers).toBe(0)
+  const pending = clocks.map((clock) => clock.timers)
   clocks = []
+  if (pending.some(Boolean)) throw new Error(`timers pending: ${pending.join(', ')}`)
 })
 
 /** A memoized recorder on a manual clock: the test settles every call of `fn` by hand. */
@@ -45,6 +46,33 @@ async function warm<T>(
   await flush()
   calls.at(-1)!.d.resolve(value)
   expect(await p).toBe(value)
+}
+
+/** Counts the walks over a `Map` (a sweep) during the synchronous part of each call. */
+function countSweeps() {
+  const walk = Map.prototype[Symbol.iterator]
+  let on = false
+  let n = 0
+  const spy = vi.spyOn(Map.prototype, Symbol.iterator).mockImplementation(function (
+    this: Map<unknown, unknown>,
+  ) {
+    if (on) n++
+    return walk.call(this)
+  })
+  return {
+    call<R>(f: () => R): R {
+      on = true
+      try {
+        return f()
+      } finally {
+        on = false
+      }
+    },
+    get n() {
+      return n
+    },
+    restore: () => spy.mockRestore(),
+  }
 }
 
 describe('memoizeAsync: states', () => {
@@ -194,7 +222,11 @@ describe('memoizeAsync: states', () => {
   })
 
   it('accepts Infinity for every option', async () => {
-    const { calls, m, at } = setup({ ttl: Infinity, staleWhileRevalidate: Infinity, maxKeys: Infinity })
+    const { calls, m, at } = setup({
+      ttl: Infinity,
+      staleWhileRevalidate: Infinity,
+      maxKeys: Infinity,
+    })
     await warm(m, calls, 'A', 'a')
     await at(1e12)
     expect(m.status('a')).toBe('fresh')
@@ -255,6 +287,7 @@ describe('memoizeAsync: states', () => {
     )
     const outer = settle(m(1))
     // Guard: give it plenty of turns of the event loop, then check it is still pending.
+    // oxlint-disable-next-line no-await-in-loop -- one turn at a time
     for (let i = 0; i < 20; i++) await flush()
     expect(outer.state).toBe('pending')
     expect(inner).toHaveLength(1)
@@ -703,33 +736,6 @@ describe('memoizeAsync: expiry without timers', () => {
     expect(calls).toHaveLength(2)
   })
 
-  /** Counts the walks over a `Map` (a sweep) during the synchronous part of each call. */
-  function countSweeps() {
-    const walk = Map.prototype[Symbol.iterator]
-    let on = false
-    let n = 0
-    const spy = vi.spyOn(Map.prototype, Symbol.iterator).mockImplementation(function (
-      this: Map<unknown, unknown>,
-    ) {
-      if (on) n++
-      return walk.call(this)
-    })
-    return {
-      call<R>(f: () => R): R {
-        on = true
-        try {
-          return f()
-        } finally {
-          on = false
-        }
-      },
-      get n() {
-        return n
-      },
-      restore: () => spy.mockRestore(),
-    }
-  }
-
   it('sweeps expired entries on a call at most once per ttl + staleWhileRevalidate', async () => {
     const { calls, m, at } = setup({ ttl: 10, staleWhileRevalidate: 5 })
     await at(1)
@@ -747,6 +753,7 @@ describe('memoizeAsync: expiry without timers', () => {
       void sweeps.call(() => m('b'))
       expect(sweeps.n).toBe(1)
       for (let i = 0; i < 15; i++) {
+        // oxlint-disable-next-line no-await-in-loop -- one tick at a time
         await at(1)
         void sweeps.call(() => m('b'))
       }
@@ -913,9 +920,10 @@ describe('memoizeAsync: delete and clear', () => {
   })
 })
 
+const one = async () => 1
+
 describe('memoizeAsync: validation and exports', () => {
   it('validates options at creation', () => {
-    const fn = async () => 1
     for (const [opts, what] of [
       [{ ttl: -1 }, 'ttl'],
       [{ ttl: NaN }, 'ttl'],
@@ -926,9 +934,9 @@ describe('memoizeAsync: validation and exports', () => {
       [{ maxKeys: NaN }, 'maxKeys'],
       [{ maxKeys: -Infinity }, 'maxKeys'],
     ] as const) {
-      expect(() => memoizeAsync(fn, opts)).toThrow(new RangeError(`Invalid ${what}`))
+      expect(() => memoizeAsync(one, opts)).toThrow(new RangeError(`Invalid ${what}`))
     }
-    expect(() => memoizeAsync(fn, { ttl: 0, staleWhileRevalidate: 0, maxKeys: 1 })).not.toThrow()
+    expect(() => memoizeAsync(one, { ttl: 0, staleWhileRevalidate: 0, maxKeys: 1 })).not.toThrow()
   })
 
   it('works with the default clock', async () => {
@@ -954,9 +962,7 @@ describe('memoizeAsync: types', () => {
 
     const withSignal = memoizeAsync(async (id: string, n: number, _signal: AbortSignal) => id + n)
     expectTypeOf(withSignal).toEqualTypeOf<MemoizedFn<[string, number], string>>()
-    expectTypeOf(withSignal).parameters.toEqualTypeOf<
-      [string, number, signal?: AbortSignal]
-    >()
+    expectTypeOf(withSignal).parameters.toEqualTypeOf<[string, number, signal?: AbortSignal]>()
     expectTypeOf(withSignal('a', 1)).toEqualTypeOf<Promise<string>>()
     expectTypeOf(withSignal('a', 1, new AbortController().signal)).toEqualTypeOf<Promise<string>>()
 

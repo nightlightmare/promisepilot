@@ -823,8 +823,8 @@ declare it.
 | ---------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `key`                  | `JSON.stringify(args)` | `(...args) => unknown`: any `Map` key (compared with SameValueZero), so `(user) => user` keys by identity. |
 | `ttl`                  | `Infinity`             | How long a result is **fresh** after its call settled, ms.                                                 |
-| `staleWhileRevalidate` | `0`                    | How long after `ttl` a result is served **stale** while one background refresh runs, ms.                  |
-| `maxKeys`              | `1000`                 | Most settled keys kept (an integer ≥ 1 or `Infinity`); over it, least recently used are dropped.         |
+| `staleWhileRevalidate` | `0`                    | How long after `ttl` a result is served **stale** while one background refresh runs, ms.                   |
+| `maxKeys`              | `1000`                 | Most settled keys kept (an integer ≥ 1 or `Infinity`); over it, least recently used are dropped.           |
 | `clock`                | `Date.now`             | Time source, for tests; only `now()` is used.                                                              |
 
 Invalid options throw `RangeError` (`Invalid ttl`, …) from `memoizeAsync()`. A call of the

@@ -164,7 +164,7 @@ export class MemoizeModel {
   }
 
   clear(now: number): void {
-    for (const key of [...this.entries.keys()]) this.delete(key, now)
+    for (const key of this.entries.keys()) this.delete(key, now)
   }
 
   status(key: number, now: number): string {

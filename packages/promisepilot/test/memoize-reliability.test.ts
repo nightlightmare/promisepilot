@@ -14,7 +14,7 @@ describe('memoizeAsync: reliability', () => {
     // Hits, joins, misses, stale hits with refreshes, failures and cancelled calls.
     const m = memoizeAsync(
       async (k: number) => {
-        await null
+        await Promise.resolve()
         if (++n % 7 == 0) throw new Error('flaky')
         return k
       },

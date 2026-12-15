@@ -1,6 +1,7 @@
 import * as fc from 'fast-check'
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { createBreaker, type Breaker } from '../src/breaker/index'
+import { memoizeAsync, type MemoizedFn } from '../src/cache/index'
 import type { Clock } from '../src/core/clock'
 import { AbortError, BreakerOpenError, QueueClearedError, TimeoutError } from '../src/core/errors'
 import { hedge } from '../src/hedge/index'
@@ -17,6 +18,7 @@ import {
   observeHedge,
   observeKeyedLimiter,
   observeLimiter,
+  observeMemoized,
   observeRetry,
   type AttemptInfo,
   type ObserveOptions,
@@ -959,6 +961,209 @@ describe('around and onEvent', () => {
   })
 })
 
+describe('observeMemoized', () => {
+  /** A memoized `x * 10` that takes 10 ms, fails for negative `x`, with ttl 100 and swr 100. */
+  const setup = (opts: ObserveOptions = {}) => {
+    const clock = createTestClock()
+    const { events, onEvent } = recorder()
+    const fn = vi.fn(
+      (x: number, signal: AbortSignal) =>
+        new Promise<number>((resolve, reject) => {
+          const t = clock.setTimeout(
+            () => (x < 0 ? reject(new Error('neg')) : resolve(x * 10)),
+            10,
+          )
+          signal.addEventListener('abort', () => {
+            clock.clearTimeout(t)
+            reject(signal.reason)
+          })
+        }),
+    )
+    const inner = memoizeAsync(fn, { ttl: 100, staleWhileRevalidate: 100, clock })
+    const m = observeMemoized(inner, onEvent, { clock, ...opts })
+    return { clock, events, fn, inner, m }
+  }
+  const results = (events: PilotEvent[]) =>
+    events.filter((e) => e.type == 'start').map((e) => e.attributes['promisepilot.cache.result'])
+
+  it('reports miss, join, hit and stale; background refreshes are not reported', async () => {
+    const { clock, events, fn, m } = setup({ name: 'users' })
+    const first = settle(m(1))
+    const joined = settle(m(1))
+    await clock.advance(10)
+    expect([first.value, joined.value]).toEqual([10, 10])
+    await clock.advance(5)
+    expect(await m(1)).toBe(10)
+    await clock.advance(100)
+    expect(await m(1)).toBe(10) // stale: one refresh starts
+    await clock.advance(10)
+    expect(fn).toHaveBeenCalledTimes(2)
+    expect(results(events)).toEqual(['miss', 'join', 'hit', 'stale'])
+    const byOp = [...byId(events).values()].map((list) => list.map(brief))
+    expect(byOp).toEqual([
+      [
+        { type: 'start', time: 0, name: 'users', 'cache.result': 'miss' },
+        {
+          type: 'finish',
+          time: 10,
+          name: 'users',
+          attempts: 0,
+          duration_ms: 10,
+          outcome: 'success',
+        },
+      ],
+      [
+        { type: 'start', time: 0, name: 'users', 'cache.result': 'join' },
+        expect.objectContaining({ type: 'finish', time: 10, duration_ms: 10, outcome: 'success' }),
+      ],
+      [
+        { type: 'start', time: 15, name: 'users', 'cache.result': 'hit' },
+        expect.objectContaining({ type: 'finish', time: 15, duration_ms: 0, outcome: 'success' }),
+      ],
+      [
+        { type: 'start', time: 115, name: 'users', 'cache.result': 'stale' },
+        expect.objectContaining({ type: 'finish', time: 115, duration_ms: 0, outcome: 'success' }),
+      ],
+    ])
+    expect(events.every((e) => e.attributes['promisepilot.source'] == 'cache')).toBe(true)
+    expect(events.some((e) => e.type == 'wait' || e.type == 'attempt')).toBe(false)
+  })
+
+  it('reads the status without the caller signal, and reports failures', async () => {
+    const { clock, events, inner, m } = setup()
+    const status = vi.spyOn(inner, 'status')
+    const c = new AbortController()
+    const failed = settle(m(-1, c.signal))
+    expect(status).toHaveBeenLastCalledWith(-1)
+    await clock.advance(10)
+    expect(failed.error).toEqual(new Error('neg'))
+    expect(events.at(-1)).toMatchObject({
+      type: 'finish',
+      error: failed.error,
+      attributes: { 'promisepilot.outcome': 'error', 'error.type': 'Error' },
+    })
+  })
+
+  it('a caller abort finishes aborted; the call in flight is not reported', async () => {
+    const { clock, events, fn, m } = setup()
+    const c = new AbortController()
+    const left = settle(m(1, c.signal))
+    const stays = settle(m(1))
+    await clock.advance(4)
+    c.abort()
+    await flush()
+    expect(left.error).toBeInstanceOf(AbortError)
+    await clock.advance(6)
+    expect(stays.value).toBe(10)
+    expect(fn).toHaveBeenCalledTimes(1)
+    const finishes = events.filter((e) => e.type == 'finish').map(brief)
+    expect(finishes).toEqual([
+      {
+        type: 'finish',
+        time: 4,
+        attempts: 0,
+        duration_ms: 4,
+        outcome: 'aborted',
+        'error.type': 'AbortError',
+        error: left.error,
+      },
+      expect.objectContaining({ time: 10, outcome: 'success' }),
+    ])
+  })
+
+  it('an already aborted signal still gets a result and finishes aborted', async () => {
+    const { clock, events, fn, m } = setup()
+    await expect(m(1, AbortSignal.abort())).rejects.toBeInstanceOf(AbortError)
+    const fresh = settle(m(2))
+    await clock.advance(10)
+    expect(fresh.value).toBe(20)
+    await expect(m(2, AbortSignal.abort())).rejects.toBeInstanceOf(AbortError)
+    expect(fn).toHaveBeenCalledTimes(1)
+    expect(
+      [...byId(events).values()].map((list) =>
+        list.map((e) => [
+          e.type,
+          e.attributes['promisepilot.cache.result'] ?? e.attributes['promisepilot.outcome'],
+        ]),
+      ),
+    ).toEqual([
+      [
+        ['start', 'miss'],
+        ['finish', 'aborted'],
+      ],
+      [
+        ['start', 'miss'],
+        ['finish', 'success'],
+      ],
+      [
+        ['start', 'hit'],
+        ['finish', 'aborted'],
+      ],
+    ])
+  })
+
+  it('a key that cannot be computed reports a miss and rejects as unobserved', async () => {
+    const { events, onEvent } = recorder()
+    const error = new Error('no key')
+    const inner = memoizeAsync(async (x: number) => x, {
+      key: (x) => {
+        if (x < 0) throw error
+        return x
+      },
+    })
+    const m = observeMemoized(inner, onEvent)
+    await expect(inner(-1)).rejects.toBe(error)
+    await expect(m(-1)).rejects.toBe(error)
+    expect(events.map((e) => e.attributes['promisepilot.cache.result'] ?? e.error)).toEqual([
+      'miss',
+      error,
+    ])
+  })
+
+  it('delegates delete, clear, status and a live size', async () => {
+    const { clock, inner, m } = setup()
+    expect(m.size).toBe(0)
+    const a = settle(m(1))
+    expect(m.size).toBe(1)
+    expect(m.status(1)).toBe('pending')
+    await clock.advance(10)
+    expect(a.value).toBe(10)
+    void m(2)
+    void m(3)
+    await clock.advance(10)
+    expect(m.size).toBe(3)
+    expect(m.status(1)).toBe('fresh')
+    m.delete(1)
+    expect([inner.size, m.size, m.status(1)]).toEqual([2, 2, undefined])
+    m.clear()
+    expect([inner.size, m.size]).toEqual([0, 0])
+    await clock.advance(1)
+  })
+
+  it('uses Date.now without a clock, and its result equals the unobserved one', async () => {
+    const { events, onEvent } = recorder()
+    const inner = memoizeAsync(async (x: number) => ({ x }))
+    const m = observeMemoized(inner, onEvent)
+    const before = Date.now()
+    const v = await m(1)
+    expect(v).toBe(await inner(1))
+    expect(events[0]!.time).toBeGreaterThanOrEqual(before)
+    expect(events[0]!.attributes).toEqual({
+      'promisepilot.source': 'cache',
+      'promisepilot.cache.result': 'miss',
+    })
+  })
+
+  it('a throwing onEvent changes nothing', async () => {
+    const inner = memoizeAsync(async (x: number) => x + 1)
+    const m = observeMemoized(inner, { onEvent: boom })
+    expect(await m(1)).toBe(2)
+    expect(await m(1)).toBe(2)
+    await expect(m(1, AbortSignal.abort())).rejects.toBeInstanceOf(AbortError)
+    expect(m.size).toBe(1)
+  })
+})
+
 describe('observe: types and entry', () => {
   it('returns drop-in types', () => {
     const o: Observer = ignore
@@ -970,6 +1175,14 @@ describe('observe: types and entry', () => {
       keyAttribute: (k) => `${k.toFixed(0)}`,
     })
     expectTypeOf(keyed).toEqualTypeOf<KeyedLimiter<number>>()
+    const memo = memoizeAsync(async (a: string, b: number) => a.length + b)
+    expectTypeOf(observeMemoized(memo, o)).toEqualTypeOf<MemoizedFn<[string, number], number>>()
+    expectTypeOf(observeMemoized(memo, o)).toEqualTypeOf(memo)
+    expectTypeOf(observeMemoized(memoizeAsync(async () => 'x'), o)).toEqualTypeOf<
+      MemoizedFn<[], string>
+    >()
+    // @ts-expect-error -- not a memoized function
+    observeMemoized(async (a: string) => a, o)
     expectTypeOf<ObserveOptions>().toEqualTypeOf<{ name?: string; clock?: Clock }>()
     expectTypeOf<PilotAttributes>().toEqualTypeOf<Record<string, string | number | boolean>>()
     expectTypeOf<PilotEvent['type']>().toEqualTypeOf<'start' | 'wait' | 'attempt' | 'finish'>()
@@ -980,6 +1193,7 @@ describe('observe: types and entry', () => {
   it('is not re-exported from the root entry', () => {
     expect('observeRetry' in root).toBe(false)
     expect('observeLimiter' in root).toBe(false)
+    expect('observeMemoized' in root).toBe(false)
   })
 })
 

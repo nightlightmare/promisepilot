@@ -324,10 +324,17 @@
       "limit": "1.9 kB"
     },
     {
+      "name": "./observe: observeMemoized()",
+      "path": "dist/observe.js",
+      "import": "{ observeMemoized }",
+      "gzip": true,
+      "limit": "0.85 kB"
+    },
+    {
       "name": "./observe (whole subpath)",
       "path": "dist/observe.js",
       "gzip": true,
-      "limit": "2.65 kB"
+      "limit": "2.85 kB"
     },
     {
       "name": "./fetch: createFetch()",

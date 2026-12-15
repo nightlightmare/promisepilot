@@ -145,7 +145,10 @@ function requireBindings(
       const rest = pattern.properties.filter((q: Node) => propertyKey(q) !== key)
       if (!rest.length) return removeDeclarator()
       const text = rest.map((q: Node) => ctx.j(q).toSource()).join(', ')
-      pattern = declarator.value.id = parseStatement(ctx, `const { ${text} } = _`).declarations[0].id
+      pattern = declarator.value.id = parseStatement(
+        ctx,
+        `const { ${text} } = _`,
+      ).declarations[0].id
       for (const b of bindings)
         b.id = pattern.properties.find((q: Node) => propertyKey(q) === b.imported)?.value
       ctx.changed = true
@@ -230,5 +233,5 @@ export function importedLibraries(ctx: Context): Library[] {
           : (stringOf(dynamicImportSource(node)) ?? requireSource(node))
     if (isLibrary(name)) libs.add(name)
   })
-  return [...libs].sort()
+  return [...libs].toSorted()
 }

@@ -1,7 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2022"],
+    "lib": ["ES2023"],
     "types": ["node"],
     // Type-check against the core's sources, so `pnpm typecheck` needs no build first.
     "paths": {
@@ -9,6 +9,6 @@
       "promisepilot/*": ["../promisepilot/src/*/index.ts"]
     }
   },
-  "include": ["src", "test", "*.config.ts"],
+  "include": ["src", "test"],
   "exclude": ["test/fixtures"]
 }

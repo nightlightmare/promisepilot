@@ -19,7 +19,8 @@ export const TODO_MESSAGES = {
     "the signal option was dropped: call the debounced function's cancel() when it aborts",
   'debounce-after':
     'pDebounce.promise with `after: true` has no promisepilot equivalent: kept as is',
-  'debounce-other': 'this use of p-debounce is not converted: rewrite it with debounceAsync by hand',
+  'debounce-other':
+    'this use of p-debounce is not converted: rewrite it with debounceAsync by hand',
 } as const
 
 export type TodoKind = keyof typeof TODO_MESSAGES

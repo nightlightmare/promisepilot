@@ -7,7 +7,7 @@ export function wrap(pDebounce) {
 }
 
 export function local() {
-  const pDebounce = (fn) => fn
+  const pDebounce = (fn, wait) => (wait ? fn : fn)
   return pDebounce(async () => 1, 300)
 }
 

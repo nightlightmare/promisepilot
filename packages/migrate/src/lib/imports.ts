@@ -3,12 +3,11 @@ import { propertyKey, requireSource, type Node } from './ast'
 import { parseStatement, type Context } from './context'
 import type { Binding } from './sources'
 
-
 interface Target {
   /** Export name → local name of what the file already imports from promisepilot. */
   names: Map<string, string>
   /** Adds `name as local` to the import or `require`, creating it after `anchor` if needed. */
-  add(name: string, local: string, anchor: ASTPath): void
+  add(name: string, local: string, anchor: ASTPath<Node>): void
 }
 
 /**
@@ -32,7 +31,12 @@ export function createImports(ctx: Context): Imports {
       const existing = target.names.get(name)
       if (existing) return existing
       // Any identifier of that name counts as taken: conservative, but never wrong.
-      taken ??= new Set(root.find(j.Identifier).nodes().map((n: Node) => n.name))
+      taken ??= new Set(
+        root
+          .find(j.Identifier)
+          .nodes()
+          .map((n: Node) => n.name),
+      )
       const base = `pilot${name[0]!.toUpperCase()}${name.slice(1)}`
       let local = name
       for (let i = 1; taken.has(local); i++) local = i == 1 ? base : `${base}${i}`

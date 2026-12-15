@@ -21,7 +21,8 @@ export const pDebounce: Pass = {
   convert(input) {
     for (const ref of input.refs) {
       const done =
-        input.binding.imported === 'default' && (convertCall(input, ref) || convertPromise(input, ref))
+        input.binding.imported === 'default' &&
+        (convertCall(input, ref) || convertPromise(input, ref))
       if (!done) addTodo(input.ctx, ref, 'debounce-other')
     }
   },
@@ -112,12 +113,15 @@ function isExactFunction(ctx: Context, path: ASTPath<Node>): boolean {
   if (!arrow && fn.type !== 'FunctionExpression') return false
   const fixed = fn.params.every(
     (p: Node) =>
-      !p.optional && p.type !== 'AssignmentPattern' && p.type !== 'RestElement' && p.name !== 'this',
+      !p.optional &&
+      p.type !== 'AssignmentPattern' &&
+      p.type !== 'RestElement' &&
+      p.name !== 'this',
   )
   if (!fixed || arrow) return fixed
   // `this` and `arguments` inside nested arrows still belong to `fn`.
-  const own = (path: ASTPath) => {
-    let p = path.parent
+  const own = (use: ASTPath) => {
+    let p = use.parent
     while (p.value.type === 'ArrowFunctionExpression' || !j.Function.check(p.value)) p = p.parent
     return p.value === fn
   }

@@ -1,4 +1,5 @@
 import type { ASTPath, Collection, JSCodeshift } from 'jscodeshift'
+import type { Node } from './ast'
 import type { Library } from './libraries'
 import { todoText, type TodoKind } from './todo'
 
@@ -23,11 +24,11 @@ export function createContext(j: JSCodeshift, root: Collection, source: string):
  * The first statement of `code`, parsed with the file's parser. Recast prints a parsed node as it
  * was written, so new code keeps a compact layout (a built object would span several lines).
  */
-export const parseStatement = (ctx: Context, code: string): any =>
+export const parseStatement = (ctx: Context, code: string): Node =>
   ctx.j(code).get().value.program.body[0]
 
 /** An expression parsed from `code` (see {@link parseStatement}). */
-export const parseExpression = (ctx: Context, code: string): any =>
+export const parseExpression = (ctx: Context, code: string): Node =>
   parseStatement(ctx, `_(${code})`).expression.arguments[0]
 
 /** The closest enclosing statement that sits in a statement list (where a comment line can go). */
@@ -42,7 +43,7 @@ export function statementOf(ctx: Context, path: ASTPath): ASTPath {
  * statement already has it (so a second run adds nothing, design Q43).
  */
 export function addTodo(ctx: Context, path: ASTPath, kind: TodoKind): void {
-  const node = statementOf(ctx, path).value
+  const node: Node = statementOf(ctx, path).value
   const text = todoText(kind)
   const comments: { value: string; leading?: boolean }[] = (node.comments ??= [])
   if (comments.some((c) => c.leading && c.value.trim() === text.trim())) return
@@ -54,7 +55,7 @@ export function addTodo(ctx: Context, path: ASTPath, kind: TodoKind): void {
  * Removes a statement from its list. Its leading comments (a file header above the first import,
  * say) move to the statement that follows it.
  */
-export function removeStatement(ctx: Context, path: ASTPath): void {
+export function removeStatement(ctx: Context, path: ASTPath<Node>): void {
   const list: unknown[] = path.parentPath.value
   const next = list[(path.name as number) + 1] as { comments?: unknown[] } | undefined
   const leading = (path.value.comments ?? []).filter((c: { leading: boolean }) => c.leading)

@@ -76,3 +76,21 @@ export function parserFor(path: string): 'babel' | 'ts' | 'tsx' {
  */
 export const matchSemicolons = (output: string, source: string): string =>
   /;[ \t]*$/m.test(source) ? output : output.replace(/;([ \t]*)$/gm, '$1')
+
+/**
+ * `true` when a `function` (expression, declaration or method) `fn` reads its own `this` or
+ * `arguments`, also from nested arrows. An arrow function has neither of its own: `false`.
+ */
+export function readsThisOrArguments(ctx: Context, fn: Node): boolean {
+  const { j } = ctx
+  if (fn.type === 'ArrowFunctionExpression') return false
+  const own = (use: ASTPath) => {
+    let p = use.parent
+    while (p.value.type === 'ArrowFunctionExpression' || !j.Function.check(p.value)) p = p.parent
+    return p.value === fn
+  }
+  const body = j(fn)
+  return (
+    body.find(j.ThisExpression).some(own) || body.find(j.Identifier, { name: 'arguments' }).some(own)
+  )
+}

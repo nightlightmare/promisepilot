@@ -6,5 +6,5 @@
     "suspicious": "warn",
     "perf": "warn"
   },
-  "ignorePatterns": ["dist", "coverage"]
+  "ignorePatterns": ["dist", "coverage", "packages/migrate/test/fixtures"]
 }

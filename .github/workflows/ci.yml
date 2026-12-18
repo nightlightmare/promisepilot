@@ -127,6 +127,23 @@ jobs:
           deno run --allow-read --allow-env packages/otel/scripts/smoke.mjs
           deno run --allow-read packages/redis/scripts/smoke.mjs
 
+  # The docs site (ADR 44): build, unit tests, then end-to-end tests with axe in Chromium.
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm site:build
+      - run: pnpm site:test
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm site:e2e
+
   # @promisepilot/redis against real servers: the RateStore contract suite, the script's log and
   # the concurrency test with ioredis and node-redis on Redis 7 and Valkey 8, and @upstash/redis
   # on the Upstash REST emulator (in front of the Redis service). A live Upstash database runs

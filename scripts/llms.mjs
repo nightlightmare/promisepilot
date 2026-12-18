@@ -5,9 +5,9 @@
 //
 //   node scripts/llms.mjs           write both files
 //   node scripts/llms.mjs --check   fail if either is stale (CI's `check` job)
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
-import { headings } from './markdown.mjs'
+import { external, headings, mapLinks, repoPath, stripBadges } from './markdown.mjs'
 
 export const repo = 'https://github.com/nightlightmare/promisepilot'
 
@@ -64,10 +64,6 @@ function summary(lines) {
 /** The first sentence of a paragraph, or the paragraph without a trailing colon. */
 const sentence = (text) => text.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? text.replace(/:$/, '')
 
-/** Drops the badge lines (`[![alt](image)](link)`) and the blank line after them. */
-export const stripBadges = (text) =>
-  text.replace(/^(?:\[!\[[^\]\n]*\]\([^)\n]*\)\]\([^)\n]*\)[ \t]*\n)+(?:[ \t]*\n)?/gm, '')
-
 /**
  * Makes relative links absolute GitHub URLs: files become `blob/main/<path>`, folders
  * `tree/main/<path>`; `#anchor` links become links into `base` when it is given. Code is left
@@ -77,40 +73,13 @@ export const stripBadges = (text) =>
  * @param {{ root: URL, dir: string, base?: string }} at `dir` is the Markdown file's folder relative
  *   to the repository root (`''` for the root); `base` is the URL `#anchor` links point into
  */
-export function absolutize(text, { root, dir, base }) {
-  let fence
-  return text
-    .split('\n')
-    .map((line) => {
-      const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1]
-      if (fence) {
-        if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = undefined
-        return line
-      }
-      if (marker) {
-        fence = marker
-        return line
-      }
-      // Split on inline code so `[x](y)` inside backticks is not touched.
-      return line
-        .split(/(`+[^`]*`+)/)
-        .map((part, i) => (i % 2 ? part : part.replace(/(\]\()([^)\s]+)(\))/g, rewrite)))
-        .join('')
-    })
-    .join('\n')
-
-  function rewrite(match, open, target, close) {
-    if (/^[a-z][a-z\d+.-]*:/i.test(target) || target.startsWith('//')) return match
-    if (target.startsWith('#')) return base ? `${open}${base}${target}${close}` : match
-    const [path, hash = ''] = target.split(/(?=#)/)
-    const resolved = new URL(path, new URL(dir ? `${dir}/` : '', root))
-    const relative = resolved.href.slice(root.href.length).replace(/\/$/, '')
-    if (!resolved.href.startsWith(root.href) || !existsSync(resolved))
-      throw new Error(`${dir || '.'}: link to a missing path: ${target}`)
-    const kind = statSync(resolved).isDirectory() ? 'tree' : 'blob'
-    return `${open}${repo}/${kind}/main/${relative}${hash}${close}`
-  }
-}
+export const absolutize = (text, { root, dir, base }) =>
+  mapLinks(text, (target) => {
+    if (external(target)) return target
+    if (target.startsWith('#')) return base ? `${base}${target}` : target
+    const { path, kind, hash } = repoPath(root, dir, target)
+    return `${repo}/${kind}/main/${path}${hash}`
+  })
 
 /** Both files' contents for the repository at `root`. */
 export function generate(root) {

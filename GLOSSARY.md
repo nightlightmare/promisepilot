@@ -186,3 +186,10 @@
   `start` event (`observeMemoized`), read from `status` just before the call: `hit` (fresh value),
   `stale` (stale value served, refresh started), `join` (joins the key's call in flight) or `miss`
   (calls `fn`; also when the key cannot be computed).
+- **Docs site**: the static site in `site/` (not a workspace package), built by Vite from the
+  repository's docs and deployed to `https://nightlightmare.github.io/promisepilot/` from every
+  push to `main` (ADR 44, 45). Its text is read from the READMEs, marker blocks and
+  `docs/benchmarks.md` at build time, never copied by hand.
+- **Demo**: an interactive page of the docs site that runs promisepilot from the commit's source
+  in the browser (for example a debounced search showing stale results, or a wrapped `fetch`
+  against a simulated flaky server). Demos send no requests to other hosts.

@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { absolutize, generate, packages, repo, run, sections, stripBadges } from './llms.mjs'
-import { anchor, headings } from './markdown.mjs'
+import { absolutize, generate, packages, repo, run, sections } from './llms.mjs'
+import { anchor, headings, stripBadges } from './markdown.mjs'
 
 const fixture = `# 🧭 promisepilot
 

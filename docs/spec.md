@@ -320,6 +320,7 @@ repository-wide docs and tooling stay at the root:
 │  ├─ llms.mjs             # writes llms.txt and llms-full.txt; --check in CI (ADR 46)
 │  ├─ markdown.mjs         # headings and GitHub anchors, shared by llms.mjs and the docs site
 │  └─ release.mjs          # publishes every unpublished package (ADR 29)
+├─ site/                   # the docs site, not a workspace package (ADR 44, 45; site/README.md)
 └─ packages/
    ├─ promisepilot/        # the core (below)
    ├─ redis/               # @promisepilot/redis: redisStore (stage 3)

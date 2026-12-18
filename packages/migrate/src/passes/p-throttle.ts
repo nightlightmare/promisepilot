@@ -15,8 +15,9 @@ import type { Pass, PassInput } from './pass'
  *   across every function it wraps, as one throttle did. `strict` is dropped (the summary notes
  *   the window);
  * - inline `pThrottle(opts)(fn)` → `createLimiter({ rate: … }).wrap(fn)`;
- * - `signal`, `onDelay`, `weight`, options that are not a plain literal, and a throttle used any
- *   other way (exported, passed, bound with `let`) stay with a TODO on the `pThrottle` call;
+ * - `signal`, `onDelay`, `weight`, options that are not a plain literal, a literal `limit` or
+ *   `interval` that `createLimiter` rejects, and a throttle used any other way (exported, passed,
+ *   bound with `let`) stay with a TODO on the `pThrottle` call;
  * - `.isEnabled`, `.queueSize`, `.abort` on a throttled function bound with `const` get a TODO at
  *   the use, and so does a wrapped `function` that reads its `this`;
  * - any other use of `pThrottle` itself stays with a TODO.

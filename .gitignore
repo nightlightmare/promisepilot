@@ -7,3 +7,8 @@ coverage/
 # Copied from the repository root by `prepack` (ADR 28).
 packages/promisepilot/README.md
 packages/*/LICENSE
+# The docs site (ADR 44): generated pages, build output, Playwright results.
+site/.pages/
+site/dist/
+site/test-results/
+site/playwright-report/

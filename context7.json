@@ -1,0 +1,34 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "promisepilot",
+  "description": "Retry with backoff, rate limiting, concurrency, async debounce and throttle, timeouts, circuit breaker, hedged requests, batching, caching and a wrapped fetch, built around AbortSignal. Zero dependencies, TypeScript.",
+  "excludeFolders": [
+    "docs/adr",
+    "docs/design",
+    "docs/agents",
+    "packages/*/test",
+    "packages/promisepilot/bench",
+    ".changeset",
+    ".github",
+    ".scratch",
+    "site"
+  ],
+  "excludeFiles": [
+    "CHANGELOG.md",
+    "LICENSE",
+    "LICENSE.md",
+    "spec.md",
+    "CLAUDE.md",
+    "llms.txt",
+    "llms-full.txt"
+  ],
+  "rules": [
+    "Pass the AbortSignal your function receives to the work it starts (fetch, timers, child calls) so aborts, timeouts and superseded calls stop it.",
+    "Import createFetch from 'promisepilot/fetch' and createManualClock from 'promisepilot/testing'; they are not exported from 'promisepilot'.",
+    "Use a limiter as limiter.run(fn) or limiter.wrap(fn); a promisepilot limiter is an object, not a function like p-limit's.",
+    "debounceAsync takes no caller signal: cancel with debounced.cancel(); the wrapped function gets a signal that aborts when its invocation is superseded or cancelled.",
+    "Only hedge idempotent operations, since a hedged call may run your function several times at once. createFetch retries GET, HEAD, OPTIONS, TRACE, PUT and DELETE by default and sends POST and PATCH once unless they are listed in retry.methods.",
+    "Catch AbortError, TimeoutError and RetryError with instanceof; RetryError carries every attempt's error in attempts and the last error as cause.",
+    "In tests, pass clock: createManualClock() to the functions under test and await clock.advance(ms) or clock.runAll() instead of using real or global fake timers."
+  ]
+}

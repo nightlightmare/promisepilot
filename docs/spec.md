@@ -1026,8 +1026,8 @@ Not re-exported from the root.
 
 ADR 41. `npx @promisepilot/migrate [paths…]` (bin `promisepilot-migrate`, `packages/migrate`)
 rewrites `p-retry`, `p-limit`, `p-throttle` and `p-debounce` usage. **The package (CLI, shared
-transform machinery) and the `p-debounce` pass are implemented; the `p-retry`, `p-limit` and
-`p-throttle` passes are not yet** (files that load only those are skipped).
+transform machinery), the `p-retry` pass and the `p-debounce` pass are implemented; the `p-limit`
+and `p-throttle` passes are not yet** (files that load only those are skipped).
 
 - **Exact or TODO**: a construct is rewritten only when the result behaves the same; otherwise it
   stays with `// TODO(promisepilot-migrate): <reason and fix>` on its statement. A limiter or
@@ -1036,8 +1036,11 @@ transform machinery) and the `p-debounce` pass are implemented; the `p-retry`, `
   every call are printed once in the summary. Idempotent.
 - **Mappings** (full tables in `docs/design/stage-4.md` Q46–Q49): `pRetry`/`makeRetriable` →
   `retry`/`retryable` with renamed options (`minTimeout` → `minDelay`, `maxTimeout` →
-  `maxDelay`, `randomize` → `jitter`, `maxRetryTime` → `totalTimeout` + TODO), the attempt number
-  as `{ attempt }`, `AbortError` → `StopRetry` (+ TODO); `pLimit(n)` → `createLimiter({
+  `maxDelay`, `randomize` → `jitter` (`true` + TODO: the spread differs), `maxRetryTime` →
+  `totalTimeout` + TODO), the attempt number as `{ attempt }` (a non-inline input `f` as
+  `({ attempt }) => f(attempt)`, + TODO when `f` is not a name or property chain), `AbortError` →
+  `StopRetry` (+ TODO), `maxDelay: 2147483647` in place of `Infinity` when a delay could pass
+  `setTimeout`'s limit, which p-retry capped at (ADR 41); `pLimit(n)` → `createLimiter({
   concurrency: n })` with `limit(fn, ...args)` → `limit.run(() => fn(...args))`, `activeCount` →
   `pending`, `pendingCount` → `size`, `clearQueue()` → `clear()`, `concurrency = n` →
   `setConcurrency(n)`, `limit.map` → `Promise.all(Array.from(items, …limit.run…))`,

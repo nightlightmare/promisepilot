@@ -526,6 +526,11 @@ repository at `ec3644c`.
 
 - Why: Q41/Q42; `RetryError` and the `TypeError` rule apply to every call, so a TODO on each
   would bury the real ones.
+- Implementation notes (ADR 41, amendment for issue #55): `randomize: true` also gets a TODO (p-retry
+  waited 100–200 % of the delay, `'full'` waits 0–100 %); `maxDelay: 2147483647` replaces
+  `Infinity` when a delay could pass `setTimeout`'s limit, which p-retry capped at; an `input`
+  expression other than a name or property chain gets a TODO (it is now evaluated per attempt);
+  `makeRetriable` on a method reference or a `this`-reading `function` gets a TODO.
 
 ### Q47. How is `p-limit` mapped?
 

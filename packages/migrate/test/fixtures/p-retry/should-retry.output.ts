@@ -6,23 +6,23 @@ class HttpError extends Error {
 
 export const a = () =>
   retry(async () => 1, {
-      shouldRetry: (error, { attempt: attemptNumber, retriesLeft }) => error instanceof HttpError && attemptNumber < 3 && retriesLeft > 0,
-      retries: 10,
-      minDelay: 1000,
-      maxDelay: Infinity,
-      jitter: 'none',
-    })
+    shouldRetry: (error, { attempt: attemptNumber, retriesLeft }) => error instanceof HttpError && attemptNumber < 3 && retriesLeft > 0,
+    retries: 10,
+    minDelay: 1000,
+    maxDelay: Infinity,
+    jitter: 'none',
+  })
 
 export const b = () =>
   retry(async () => 2, {
-      retries: 4,
-      shouldRetry(e) {
-    return !(e instanceof HttpError) || e.status >= 500
-  },
-      minDelay: 1000,
-      maxDelay: Infinity,
-      jitter: 'none',
-    })
+    retries: 4,
+    shouldRetry(e) {
+      return !(e instanceof HttpError) || e.status >= 500
+    },
+    minDelay: 1000,
+    maxDelay: Infinity,
+    jitter: 'none',
+  })
 
 export const c = () =>
   retry(async () => 3, { shouldRetry: async (_error, { attempt: n }) => n < 2, retries: 10, minDelay: 1000, maxDelay: Infinity, jitter: 'none' })

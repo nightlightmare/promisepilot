@@ -1,8 +1,8 @@
 import pRetry from 'p-retry'
 
 export const a = () =>
-  pRetry(async function () {
-    return arguments[0]
+  pRetry(async function (n) {
+    return arguments.length + n
   })
 
 export const b = () => pRetry(async (n = 1) => n)

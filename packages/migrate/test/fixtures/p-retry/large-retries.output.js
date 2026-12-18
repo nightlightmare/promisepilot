@@ -7,3 +7,5 @@ export const b = (retries) => retry(async () => 2, { retries, minDelay: 1000, ma
 export const c = () => retry(async () => 3, { retries: 40, maxDelay: 2147483647, minDelay: 1000, jitter: 'none' })
 
 export const d = () => retry(async () => 4, { retries: 3, maxDelay: Infinity, minDelay: 1000, jitter: 'none' })
+
+export const e = () => retry(async () => 5, { retries: 30, maxDelay: 2147483647, minDelay: 1000, jitter: 'none' })

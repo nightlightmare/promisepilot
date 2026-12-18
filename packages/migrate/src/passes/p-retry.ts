@@ -80,7 +80,8 @@ function convertCall(
   if (options) call.arguments[1] = options
   const fn = ref.parent.get('arguments', 0)
   if (target === 'retry') convertInput(ctx, fn, todos)
-  else if (fn.value.type === 'MemberExpression' || readsThisOrArguments(ctx, fn.value))
+  // `makeRetriable` passed its own `this` on; `retryable` calls `fn` without one.
+  else if (fn.value.type === 'MemberExpression' || readsThisOrArguments(ctx, fn.value, false))
     todos.push('retry-this')
   call.callee = ctx.j.identifier(imports.use(target, binding))
   for (const kind of todos) addTodo(ctx, ref, kind)
@@ -175,7 +176,7 @@ function convertOptions(ctx: Context, node: Node, todos: TodoKind[]): Node | und
     if (key === 'minTimeout' || key === 'maxTimeout') {
       const renamed = key === 'minTimeout' ? 'minDelay' : 'maxDelay'
       const text =
-        key === 'maxTimeout' && isInfinity(v) && !delaysFit(byKey) ? `${MAX_DELAY}` : source(ctx, v)
+        key === 'maxTimeout' && aboveCap(v) && !delaysFit(byKey) ? `${MAX_DELAY}` : source(ctx, v)
       parts.push(`${renamed}: ${text}`)
     } else if (key === 'randomize') {
       const flag = literalValue(v)
@@ -205,14 +206,19 @@ function convertOptions(ctx: Context, node: Node, todos: TodoKind[]): Node | und
   return parseExpression(ctx, layout(ctx, node, parts))
 }
 
-/** An object literal of `parts`: on one line, or one per line if `node` spanned several. */
+/**
+ * An object literal of `parts`: on one line, or one per line if `node` spanned several. Recast
+ * indents inserted code by the indentation of the line it starts on, so the layout is relative to
+ * that line, and a multi-line part (printed relative to its own start) is indented as a whole.
+ */
 function layout(ctx: Context, node: Node, parts: string[]): string {
   const loc = node?.loc
   if (!loc || loc.start.line === loc.end.line) return `{ ${parts.join(', ')} }`
-  const indent = ' '.repeat(node.properties[0].loc.start.column)
+  const indent = ' '.repeat(node.properties[0].loc.start.column - loc.lines.getIndentAt(loc.start.line))
   const comma = /,\s*\}$/.test(source(ctx, node)) ? ',' : ''
-  const close = ' '.repeat(Math.max(0, loc.end.column - 1))
-  return `{\n${indent}${parts.join(`,\n${indent}`)}${comma}\n${close}}`
+  // A template literal's lines are its value: such a part is left as printed.
+  const lines = parts.map((part) => indent + (part.includes('`') ? part : part.replaceAll('\n', `\n${indent}`)))
+  return `{\n${lines.join(',\n')}${comma}\n}`
 }
 
 const quoted = (ctx: Context, text: string) => `${ctx.quote}${text}${ctx.quote}`
@@ -224,6 +230,9 @@ const operand = (ctx: Context, node: Node): string =>
     : `(${source(ctx, node)})`
 
 const isInfinity = (node: Node) => node.type === 'Identifier' && node.name === 'Infinity'
+
+/** `Infinity` or a number literal above p-retry's timer cap. */
+const aboveCap = (node: Node) => isInfinity(node) || Number(literalValue(node)) > MAX_DELAY
 
 /**
  * `true` when every backoff delay p-retry computes stays below its timer cap, so an unbounded
@@ -298,9 +307,10 @@ function convertAbortError({ ctx, imports, binding, refs }: PassInput): void {
       ? 'new'
       : undefined
   }
-  const unsupported = refs.filter((ref) => !kind(ref))
-  if (unsupported.length) {
-    for (const ref of unsupported) addTodo(ctx, ref, 'retry-other')
+  // Converted completely or not at all (ADR 41): a `throw new AbortError()` left as it is would
+  // now be retried, so every use gets the TODO.
+  if (!refs.every(kind)) {
+    for (const ref of refs) addTodo(ctx, ref, 'retry-other')
     return
   }
   const { j } = ctx

@@ -18,14 +18,14 @@ export const isFunction = (node: Node): boolean =>
   node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression'
 
 /**
- * `true` for an inline function whose parameters are fixed (no default, optional or rest
+ * `true` for an inline function (or a function declaration) whose parameters are fixed (no default, optional or rest
  * parameter) and, for a `function`, that reads neither `this` nor `arguments`: an extra argument
  * (the `AbortSignal` promisepilot passes) can then not reach it.
  */
 export function isExactFunction(ctx: Context, path: ASTPath<Node>): boolean {
   const { j } = ctx
   const fn = path.value
-  if (!isFunction(fn)) return false
+  if (!isFunction(fn) && fn.type !== 'FunctionDeclaration') return false
   const fixed = fn.params.every(
     (p: Node) =>
       !p.optional &&
@@ -89,4 +89,20 @@ export function isStable(ctx: Context, path: ASTPath<Node>): boolean {
   return !ctx.root
     .find(j.Identifier, { name })
     .some((p: ASTPath<Node>) => isWrite(p) && p.scope.lookup(name) === scope)
+}
+
+/**
+ * `true` when the expression at `path` contains an `await` or `yield` of the enclosing function
+ * (not of a function nested in it): moved into a new arrow, it would no longer parse.
+ */
+export function suspends(ctx: Context, path: ASTPath<Node>): boolean {
+  const { j } = ctx
+  const own = (use: ASTPath) => {
+    let p = use.parent
+    while (p.value !== path.value && !j.Function.check(p.value)) p = p.parent
+    return !j.Function.check(p.value)
+  }
+  const suspend = (node: Node) => node.type === 'AwaitExpression' || node.type === 'YieldExpression'
+  // `find` looks at descendants only.
+  return suspend(path.value) || j(path).find(j.Node, suspend).some(own)
 }

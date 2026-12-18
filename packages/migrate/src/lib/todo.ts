@@ -13,6 +13,15 @@ export const TODO_MESSAGES = {
   require:
     'this require() is not converted: use a top-level `const x = require(…)` or destructure it',
   'type-only': "a type from the source package is kept: use promisepilot's types instead",
+  'limit-kept':
+    'this limiter is kept: one of its uses cannot be converted (passed, returned, exported, reassigned, …); convert it to createLimiter by hand',
+  'limit-clear':
+    'clear() rejects the queued calls with QueueClearedError (clearQueue() left them pending): handle that rejection where they are awaited',
+  'limit-deferred':
+    'fn and its arguments are now read when the task starts, not when it is queued: check they do not change in between',
+  'limit-function-clear':
+    'the wrapped function has no clearQueue(): keep the createLimiter in a variable and call its clear()',
+  'limit-other': 'this use of p-limit is not converted: rewrite it with createLimiter by hand',
   'debounce-fn-signal':
     'fn now gets an AbortSignal as an extra last argument: check it has no optional or rest parameter',
   'debounce-signal':

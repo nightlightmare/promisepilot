@@ -1,5 +1,4 @@
 import pLimit from 'p-limit'
-import { useEffect, useState } from 'react'
 
 const limit = pLimit(2)
 
@@ -8,10 +7,6 @@ async function load(id: string): Promise<string> {
   return response.text()
 }
 
-export function Items({ ids }: { ids: string[] }) {
-  const [items, setItems] = useState<string[]>([])
-  useEffect(() => {
-    void limit.map(ids, load).then(setItems)
-  }, [ids])
-  return <ul>{items.map((item) => <li key={item}>{item}</li>)}</ul>
+export function Items({ ids, onItems }: { ids: string[]; onItems: (items: string[]) => void }) {
+  return <button onClick={() => void limit.map(ids, load).then(onItems)}>load</button>
 }

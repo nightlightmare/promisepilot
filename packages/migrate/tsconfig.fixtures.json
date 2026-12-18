@@ -1,6 +1,6 @@
 {
   // Type-checks the codemod's output fixtures against the workspace promisepilot (design Q58):
-  // generated code must be valid. Outputs with a TODO are excluded (they keep p-debounce code on
+  // generated code must be valid. Outputs with a TODO are excluded (they keep source-package code on
   // purpose); test/fixtures.test.ts checks this list matches the outputs that contain one.
   "extends": "./tsconfig.json",
   "compilerOptions": {
@@ -34,6 +34,19 @@
     "test/fixtures/p-debounce/require-other.output.ts",
     "test/fixtures/p-debounce/signal.output.ts",
     "test/fixtures/p-debounce/this-function.output.js",
-    "test/fixtures/p-debounce/type-only.output.ts"
+    "test/fixtures/p-debounce/type-only.output.ts",
+    "test/fixtures/p-limit/await-args.output.ts",
+    "test/fixtures/p-limit/blocks.output.js",
+    "test/fixtures/p-limit/cjs-rows.output.js",
+    "test/fixtures/p-limit/clear-queue-expression.output.ts",
+    "test/fixtures/p-limit/clear-queue.output.js",
+    "test/fixtures/p-limit/deferred-args.output.js",
+    "test/fixtures/p-limit/escapes.output.js",
+    "test/fixtures/p-limit/let-reassigned.output.js",
+    "test/fixtures/p-limit/limit-function-cjs.output.js",
+    "test/fixtures/p-limit/map-member.output.js",
+    "test/fixtures/p-limit/other-uses.output.ts",
+    "test/fixtures/p-limit/reject-on-clear-call.output.js",
+    "test/fixtures/p-limit/shadowed-promise.output.js"
   ]
 }

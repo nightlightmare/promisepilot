@@ -475,8 +475,7 @@ npm registry, the GitHub API and the linked documentation.
     "$schema": "https://context7.com/schema/context7.json",
     "projectTitle": "promisepilot",
     "description": "Retry with backoff, rate limiting, concurrency, async debounce and throttle, timeouts, circuit breaker, hedged requests, batching, caching and a wrapped fetch, built around AbortSignal. Zero dependencies, TypeScript.",
-    "folders": [],
-    "excludeFolders": ["docs/adr", "docs/design", "docs/agents", "packages/*/test", "packages/promisepilot/bench", ".changeset", ".github", "site"],
+    "excludeFolders": ["docs/adr", "docs/design", "docs/agents", "packages/*/test", "packages/promisepilot/bench", ".changeset", ".github", ".scratch", "site"],
     "excludeFiles": ["CHANGELOG.md", "LICENSE", "spec.md", "CLAUDE.md", "llms.txt", "llms-full.txt"],
     "rules": ["…see slice 03…"]
   }

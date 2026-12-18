@@ -9,18 +9,21 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const bin = fileURLToPath(new URL('../dist/cli.js', import.meta.url))
-const fixtures = fileURLToPath(new URL('../test/fixtures/p-debounce/', import.meta.url))
+const fixtures = fileURLToPath(new URL('../test/fixtures/', import.meta.url))
 const cases = [
-  'inline-fn.input.js',
-  'inline-fn-typed.input.ts',
-  'inline-fn-component.input.tsx',
-  'reference-fn-cjs.input.js',
-  'no-p-debounce.input.js',
+  'p-debounce/inline-fn.input.js',
+  'p-debounce/inline-fn-typed.input.ts',
+  'p-debounce/inline-fn-component.input.tsx',
+  'p-debounce/reference-fn-cjs.input.js',
+  'p-debounce/no-p-debounce.input.js',
+  'p-retry/abort-error.input.js',
 ]
+// Copied flat: `p-retry/abort-error.input.js` → `p-retry-abort-error.input.js`.
+const flat = (name) => name.replace('/', '-')
 
 const dir = mkdtempSync(join(tmpdir(), 'promisepilot-migrate-smoke-'))
 try {
-  for (const name of cases) copyFileSync(join(fixtures, name), join(dir, name))
+  for (const name of cases) copyFileSync(join(fixtures, name), join(dir, flat(name)))
   const run = (...args) =>
     spawnSync(process.execPath, [bin, ...args], { cwd: dir, encoding: 'utf8' })
 
@@ -32,12 +35,17 @@ try {
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(
     r.stdout,
-    /Files: 4 would change, 0 unchanged, 1 skipped \(no source package\), 0 failed/,
+    /Files: 5 would change, 0 unchanged, 1 skipped \(no source package\), 0 failed/,
   )
-  assert.match(r.stdout, /debounce-fn-signal \(1\)[^\n]*\n\s+reference-fn-cjs\.input\.js:4\n/)
+  assert.match(
+    r.stdout,
+    /debounce-fn-signal \(1\)[^\n]*\n\s+p-debounce-reference-fn-cjs\.input\.js:4\n/,
+  )
+  assert.match(r.stdout, /retry-stop \(4\)[^\n]*\n\s+p-retry-abort-error\.input\.js:7\n/)
+  assert.match(r.stdout, /p-retry: promisepilot also retries TypeErrors/)
   for (const name of cases)
     assert.equal(
-      readFileSync(join(dir, name), 'utf8'),
+      readFileSync(join(dir, flat(name)), 'utf8'),
       readFileSync(join(fixtures, name), 'utf8'),
       `${name} was written in a dry run`,
     )

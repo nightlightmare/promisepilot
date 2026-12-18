@@ -37,6 +37,7 @@ const settle = () => sleep(2 * WAIT + ABORT_AT)
  */
 export async function abortWhileWaiting(lib) {
   const { kind, create } = lib.waiting
+  if (kind === 'shared') return abortSharedCall(create)
   const controller = new AbortController()
   const call = create(WAIT, controller.signal)
   const flag = deadline()
@@ -99,6 +100,48 @@ export async function abortWhileWaiting(lib) {
 }
 
 /**
+ * A call of WAIT ms that rejects when its signal aborts; `log` records how many calls started
+ * and whether a signal aborted.
+ */
+const slowCall = (log, value) => (signal) =>
+  new Promise((resolve, reject) => {
+    log.calls++
+    const timer = setTimeout(() => resolve(value), WAIT)
+    signal?.addEventListener('abort', () => {
+      log.cancelled = true
+      clearTimeout(timer)
+      reject(signal.reason)
+    })
+  })
+
+/**
+ * Abort while waiting, memoize: two callers share one call of WAIT ms, and the first caller's
+ * signal aborts ABORT_AT ms in. It passes when that caller rejects before the call ends, the call
+ * goes on (one call, its signal not aborted) and the other caller gets the value.
+ */
+async function abortSharedCall(create) {
+  const log = { calls: 0, cancelled: false }
+  const call = create(slowCall(log, 'value'))
+  const controller = new AbortController()
+  const flag = deadline()
+  const target = watch(call(controller.signal), flag)
+  let value
+  const other = watch(
+    call().then((v) => (value = v)),
+    flag,
+  )
+  await sleep(ABORT_AT)
+  controller.abort()
+  await settle()
+  const result = {
+    rejectsEarly: target.rejected && target.early,
+    callGoesOn: log.calls === 1 && !log.cancelled,
+    otherGetsValue: other.settled && !other.rejected && value === 'value',
+  }
+  return { ...result, pass: result.rejectsEarly && result.callGoesOn && result.otherGetsValue }
+}
+
+/**
  * Listeners left (spec §6.3): counts `addEventListener('abort')` minus
  * `removeEventListener('abort')` on one long-lived signal across OPERATIONS operations.
  */
@@ -140,6 +183,7 @@ export async function listenersLeft(lib) {
  * (its signal aborts, rejects before it would have ended).
  */
 export async function composition(lib) {
+  if (lib.composition.kind === 'latest') return latestComposition(lib)
   const parts = await Promise.all([backoff(lib), queued(lib), running(lib)])
   const [stopsBackoff, stopsQueued, stopsRunning] = parts
   return { stopsBackoff, stopsQueued, stopsRunning, passed: parts.filter(Boolean).length }
@@ -205,4 +249,35 @@ async function running(lib) {
   controller.abort()
   await settle()
   return state.rejected && state.early && stopped
+}
+
+/**
+ * Composition, memoize: `latest` around the memoized function. `latest('a')` waits for key `a`
+ * together with a direct caller (no signal); ABORT_AT ms in, `latest('b')` replaces it; another
+ * ABORT_AT ms later, `latest('c')` replaces that. Older caller: `latest('a')` rejects before its
+ * call ends. Shared call: `a`'s call is not cancelled and the direct caller gets its value.
+ * Unshared call: nobody else waits for `b`, so its call's signal aborts.
+ */
+async function latestComposition(lib) {
+  const logs = { a: { calls: 0 }, b: { calls: 0 }, c: { calls: 0 } }
+  const { latest, direct } = lib.composition.create((key, signal) =>
+    slowCall(logs[key], key)(signal),
+  )
+  const flag = deadline()
+  const older = watch(latest('a'), flag)
+  let value
+  const other = watch(
+    direct('a').then((v) => (value = v)),
+    flag,
+  )
+  await sleep(ABORT_AT)
+  watch(latest('b'), flag)
+  await sleep(ABORT_AT)
+  watch(latest('c'), flag)
+  await settle()
+  const olderRejects = older.rejected && older.early
+  const sharedGoesOn = !logs.a.cancelled && other.settled && !other.rejected && value === 'a'
+  const unsharedCancelled = logs.b.cancelled === true
+  const parts = [olderRejects, sharedGoesOn, unsharedCancelled]
+  return { olderRejects, sharedGoesOn, unsharedCancelled, passed: parts.filter(Boolean).length }
 }

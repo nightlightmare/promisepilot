@@ -191,6 +191,7 @@
     "bottleneck": "^2.19.5",
     "p-debounce": "^6.0.0",
     "p-limit": "^7.3.3",
+    "p-memoize": "^9.0.0",
     "p-queue": "^10.0.0",
     "p-retry": "^9.0.0",
     "p-throttle": "^8.1.1",

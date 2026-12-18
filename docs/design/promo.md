@@ -148,18 +148,19 @@ npm registry, the GitHub API and the linked documentation.
 - **Adopted** (base `https://nightlightmare.github.io/promisepilot/`, trailing-slash URLs, each a
   folder with `index.html` and `index.md`):
 
-  | Path | Title (also the `<h1>` unless noted) | Source |
-  |---|---|---|
-  | `/` | "promisepilot: retry, rate limit, async debounce and timeouts around AbortSignal" | README up to `## Why` and the "Why" section, plus links to every page |
-  | `/demos/stale-debounce/` | "Debounced search showing stale results: an interactive demo" | demo (Q16–Q19) |
-  | `/demos/fetch/` | "A resilient fetch against a flaky server: retries, Retry-After, hedging, circuit breaker" | demo (Q20–Q23) |
-  | `/comparison/` | "promisepilot vs p-retry, p-limit, p-queue, p-throttle, p-debounce, p-memoize and bottleneck" | generated blocks (Q11) |
-  | `/benchmarks/` | "promisepilot benchmarks: limiter throughput vs p-limit, p-queue and bottleneck" | `docs/benchmarks.md` (Q12) |
-  | `/migrate/` | "Migrate from p-retry, p-limit, p-throttle and p-debounce to promisepilot" | codemod README and fixtures, README "Migrating" (Q13) |
-  | `/articles/<slug>/` | the article's own | maintainer-written Markdown (Q14) |
-  | `404.html` | "Page not found" | static |
+  | Path                     | Title (also the `<h1>` unless noted)                                                          | Source                                                                |
+  | ------------------------ | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+  | `/`                      | "promisepilot: retry, rate limit, async debounce and timeouts around AbortSignal"             | README up to `## Why` and the "Why" section, plus links to every page |
+  | `/demos/stale-debounce/` | "Debounced search showing stale results: an interactive demo"                                 | demo (Q16–Q19)                                                        |
+  | `/demos/fetch/`          | "A resilient fetch against a flaky server: retries, Retry-After, hedging, circuit breaker"    | demo (Q20–Q23)                                                        |
+  | `/comparison/`           | "promisepilot vs p-retry, p-limit, p-queue, p-throttle, p-debounce, p-memoize and bottleneck" | generated blocks (Q11)                                                |
+  | `/benchmarks/`           | "promisepilot benchmarks: limiter throughput vs p-limit, p-queue and bottleneck"              | `docs/benchmarks.md` (Q12)                                            |
+  | `/migrate/`              | "Migrate from p-retry, p-limit, p-throttle and p-debounce to promisepilot"                    | codemod README and fixtures, README "Migrating" (Q13)                 |
+  | `/articles/<slug>/`      | the article's own                                                                             | maintainer-written Markdown (Q14)                                     |
+  | `404.html`               | "Page not found"                                                                              | static                                                                |
 
   Plus `sitemap.xml`, `robots.txt`, `llms.txt`, `llms-full.txt`.
+
 - Why: one page per search intent (research §1.10: a comparison page titled for the query;
   "moving off bottleneck"/"migrate from p-retry"; the two demos of research §3). No API page:
   see Q10.
@@ -265,10 +266,10 @@ npm registry, the GitHub API and the linked documentation.
      renders each response when it arrives;
   2. **`debounceAsync`** (and a toggle for **`latest`**) — renders only the result for the
      current input; superseded requests are aborted.
-  Each side shows the input, the rendered result, a "stale" badge when the result is for a query
-  other than the current input, and a timeline of requests (sent, aborted, answered, rendered).
-  A "Replay" button types `promise` with a fixed rhythm so the race happens every time; users can
-  also type freely.
+     Each side shows the input, the rendered result, a "stale" badge when the result is for a query
+     other than the current input, and a timeline of requests (sent, aborted, answered, rendered).
+     A "Replay" button types `promise` with a fixed rhythm so the race happens every time; users can
+     also type freely.
 - Why: research §3, demo 1. The fixed replay makes the failure visible without luck.
 
 ### Q17. How is the race made reproducible?
@@ -317,7 +318,7 @@ npm registry, the GitHub API and the linked documentation.
   4. **Circuit breaker** — `createBreaker({ failureThreshold, resetTimeout })` wrapping the call
      during an outage; the log shows `closed → open`, `BreakerOpenError` with `retryAfter`, then
      the half-open trial.
-  Events come from `onEvent` and the observers of `promisepilot/observe`.
+     Events come from `onEvent` and the observers of `promisepilot/observe`.
 - Why: research §3, demo 2. `createFetch` has no hedging or breaker option (facts), so the demo
   composes the primitives; this pass does not change the library's API.
 
@@ -475,8 +476,25 @@ npm registry, the GitHub API and the linked documentation.
     "$schema": "https://context7.com/schema/context7.json",
     "projectTitle": "promisepilot",
     "description": "Retry with backoff, rate limiting, concurrency, async debounce and throttle, timeouts, circuit breaker, hedged requests, batching, caching and a wrapped fetch, built around AbortSignal. Zero dependencies, TypeScript.",
-    "excludeFolders": ["docs/adr", "docs/design", "docs/agents", "packages/*/test", "packages/promisepilot/bench", ".changeset", ".github", ".scratch", "site"],
-    "excludeFiles": ["CHANGELOG.md", "LICENSE", "spec.md", "CLAUDE.md", "llms.txt", "llms-full.txt"],
+    "excludeFolders": [
+      "docs/adr",
+      "docs/design",
+      "docs/agents",
+      "packages/*/test",
+      "packages/promisepilot/bench",
+      ".changeset",
+      ".github",
+      ".scratch",
+      "site"
+    ],
+    "excludeFiles": [
+      "CHANGELOG.md",
+      "LICENSE",
+      "spec.md",
+      "CLAUDE.md",
+      "llms.txt",
+      "llms-full.txt"
+    ],
     "rules": ["…see slice 03…"]
   }
   ```
@@ -485,6 +503,7 @@ npm registry, the GitHub API and the linked documentation.
   ADRs, design logs and `spec.md` (they contain roadmap and rejected options an assistant could
   mistake for the API), tests and fixtures (the codemod fixtures are inputs in p-* syntax), the
   bench code, `site/`, and the generated llms files (duplicates of the README).
+
 - `rules`: about eight one-line rules taken from the README (pass the `signal` through; import
   `createFetch` from `promisepilot/fetch`; `createManualClock` from `promisepilot/testing` in
   tests; `debounceAsync` hands `fn` a signal and takes no caller signal; retries only for
@@ -575,19 +594,19 @@ npm registry, the GitHub API and the linked documentation.
 
 - **Adopted** (`.scratch/promo/`):
 
-  | # | Slice | Depends on |
-  |---|---|---|
-  | 01 | "More from nightlightmare" README section | — |
-  | 02 | `llms.txt` / `llms-full.txt` generator and CI check | — |
-  | 03 | `context7.json` (claim: maintainer) | — |
-  | 04 | Site skeleton, content helpers, home page, CI job, Pages deployment | 01 |
-  | 05 | Comparison and benchmarks pages | 04 |
-  | 06 | Migration page | 04 |
-  | 07 | Stale-debounce demo | 04 |
-  | 08 | `createFetch` flaky-server demo | 04 |
-  | 09 | Articles slot | 04 |
-  | 10 | Go-live wiring: README links, `homepage`, llms site links, topics, Search Console | 05–08 |
+  | #   | Slice                                                                             | Depends on |
+  | --- | --------------------------------------------------------------------------------- | ---------- |
+  | 01  | "More from nightlightmare" README section                                         | —          |
+  | 02  | `llms.txt` / `llms-full.txt` generator and CI check                               | —          |
+  | 03  | `context7.json` (claim: maintainer)                                               | —          |
+  | 04  | Site skeleton, content helpers, home page, CI job, Pages deployment               | 01         |
+  | 05  | Comparison and benchmarks pages                                                   | 04         |
+  | 06  | Migration page                                                                    | 04         |
+  | 07  | Stale-debounce demo                                                               | 04         |
+  | 08  | `createFetch` flaky-server demo                                                   | 04         |
+  | 09  | Articles slot                                                                     | 04         |
+  | 10  | Go-live wiring: README links, `homepage`, llms site links, topics, Search Console | 02, 05–08  |
 
-  01, 02 and 03 run in parallel; 04 follows 01 (a one-file PR); 05–09 run in parallel after
-  04.
+  01, 02 and 03 run in parallel; 04 follows 01 (a one-file PR); 05–09 run in parallel after 04.
+
 - Why: PR-sized, each with its own tests and docs.

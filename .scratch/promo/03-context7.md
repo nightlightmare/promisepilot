@@ -22,7 +22,15 @@ Design: `docs/design/promo.md` Q35–Q36, ADR 46. No dependencies.
     ".scratch",
     "site"
   ],
-  "excludeFiles": ["CHANGELOG.md", "LICENSE", "LICENSE.md", "spec.md", "CLAUDE.md", "llms.txt", "llms-full.txt"],
+  "excludeFiles": [
+    "CHANGELOG.md",
+    "LICENSE",
+    "LICENSE.md",
+    "spec.md",
+    "CLAUDE.md",
+    "llms.txt",
+    "llms-full.txt"
+  ],
   "rules": [
     "Pass the AbortSignal your function receives to the work it starts (fetch, timers, child calls) so aborts, timeouts and superseded calls stop it.",
     "Import createFetch from 'promisepilot/fetch' and createManualClock from 'promisepilot/testing'; they are not exported from 'promisepilot'.",
@@ -42,6 +50,7 @@ defaults, hence `CHANGELOG.md` and `LICENSE` in the list. Check the JSON against
 if it is reachable.
 
 `Needs: maintainer` — after this merges:
+
 1. Add the repository at `https://context7.com/add-library` (GitHub URL
    `https://github.com/nightlightmare/promisepilot`).
 2. Open `https://context7.com/nightlightmare/promisepilot`, press **Claim**, copy the generated

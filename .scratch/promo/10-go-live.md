@@ -18,6 +18,7 @@ deployed at least once).
   `prepack`); no changeset, no version bump.
 
 `Needs: maintainer`:
+
 1. Repository homepage and topics (after the first successful Pages deployment):
    ```sh
    gh repo edit nightlightmare/promisepilot \

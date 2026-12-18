@@ -14,7 +14,7 @@ Design: `docs/design/promo.md` Q32–Q34, ADR 46. No dependencies.
     (`promisepilot/retry`, `/limiter`, `/timing`, …); `promisepilot/fetch`, `/testing`, `/cache`,
     `/observe` and `/distributed` are not re-exported from the root (verify each against the
     README's API section and state only what it says); every wait takes an `AbortSignal`.
-  - `## API`: one link per `### \`promisepilot…\`` heading under `## API`, to
+  - `## API`: one link per `### \`promisepilot…\``heading under`## API`, to
     `https://github.com/nightlightmare/promisepilot#<anchor>`, followed by the first sentence of
     its first paragraph (llmmend's `sections()` logic: skip code, tables, lists, quotes).
   - `## Guides`: the README's `##` sections before `## API` (Why, Wrapped fetch, Retry with

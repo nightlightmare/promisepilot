@@ -23,3 +23,9 @@ export const c = () =>
 
 export const d = () =>
   pRetry(async () => 4, { shouldRetry: function ({ retriesLeft }) { return retriesLeft > 1 } })
+
+export const e = () =>
+  pRetry(async () => 5, { shouldRetry: ({ error, retriesLeft: left }) => !(error instanceof HttpError) && left > 1 })
+
+export const f = (_error: number) =>
+  pRetry(async () => 6, { shouldRetry: ({ attemptNumber }) => attemptNumber < _error })

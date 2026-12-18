@@ -109,7 +109,7 @@ function convertInput(ctx: Context, path: ASTPath<Node>, todos: TodoKind[]): voi
   let name = 'attempt'
   for (let i = 2; used.has(name); i++) name = `attempt${i}`
   const text = source(ctx, fn)
-  const callee = isChain(fn) || fn.type === 'CallExpression' ? text : `(${text})`
+  const callee = isChain(fn) || fn.type === 'CallExpression' || fn.type === 'MemberExpression' ? text : `(${text})`
   const param2 = name === 'attempt' ? '{ attempt }' : `{ attempt: ${name} }`
   path.replace(parseExpression(ctx, `(${param2}) => ${callee}(${name})`))
   if (!isChain(fn) && !isFunction(fn)) todos.push('retry-input')
@@ -212,9 +212,9 @@ function convertOptions(ctx: Context, node: Node, todos: TodoKind[]): Node | und
  * that line, and a multi-line part (printed relative to its own start) is indented as a whole.
  */
 function layout(ctx: Context, node: Node, parts: string[]): string {
-  const loc = node?.loc
-  if (!loc || loc.start.line === loc.end.line) return `{ ${parts.join(', ')} }`
-  const indent = ' '.repeat(node.properties[0].loc.start.column - loc.lines.getIndentAt(loc.start.line))
+  const first = node?.properties[0]
+  if (!first || first.loc.start.line === node.loc.start.line) return `{ ${parts.join(', ')} }`
+  const indent = ' '.repeat(first.loc.start.column - node.loc.lines.getIndentAt(node.loc.start.line))
   const comma = /,\s*\}$/.test(source(ctx, node)) ? ',' : ''
   // A template literal's lines are its value: such a part is left as printed.
   const lines = parts.map((part) => indent + (part.includes('`') ? part : part.replaceAll('\n', `\n${indent}`)))
@@ -225,7 +225,7 @@ const quoted = (ctx: Context, text: string) => `${ctx.quote}${text}${ctx.quote}`
 
 /** An expression as the test of a conditional: wrapped unless it binds tighter for sure. */
 const operand = (ctx: Context, node: Node): string =>
-  node.type === 'Identifier' || node.type === 'MemberExpression' || node.type === 'CallExpression'
+  node.type === 'Identifier' || node.type === 'MemberExpression'
     ? source(ctx, node)
     : `(${source(ctx, node)})`
 

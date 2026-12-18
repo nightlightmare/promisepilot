@@ -43,6 +43,7 @@
     "test/fixtures/p-retry/callbacks.output.js",
     "test/fixtures/p-retry/make-retriable-method.output.ts",
     "test/fixtures/p-retry/max-retry-time.output.js",
+    "test/fixtures/p-retry/named-unknown.output.js",
     "test/fixtures/p-retry/multiline-template.output.js",
     "test/fixtures/p-retry/options-passed.output.js",
     "test/fixtures/p-retry/other-use.output.ts",

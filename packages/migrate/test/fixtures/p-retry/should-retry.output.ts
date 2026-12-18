@@ -29,3 +29,9 @@ export const c = () =>
 
 export const d = () =>
   retry(async () => 4, { shouldRetry: function(_error, { retriesLeft }) { return retriesLeft > 1 }, retries: 10, minDelay: 1000, maxDelay: Infinity, jitter: 'none' })
+
+export const e = () =>
+  retry(async () => 5, { shouldRetry: (error, { retriesLeft: left }) => !(error instanceof HttpError) && left > 1, retries: 10, minDelay: 1000, maxDelay: Infinity, jitter: 'none' })
+
+export const f = (_error: number) =>
+  retry(async () => 6, { shouldRetry: (_error2, { attempt: attemptNumber }) => attemptNumber < _error, retries: 10, minDelay: 1000, maxDelay: Infinity, jitter: 'none' })

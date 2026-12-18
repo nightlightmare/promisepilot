@@ -79,3 +79,34 @@ Found while building the package and the `p-debounce` pass; each keeps the decis
   `export default` types are correct under `attw`; jscodeshift unwraps `.default`.
 - **Release dry run.** `scripts/release.mjs --dry-run` now also prints a "skipped" line for each
   package still at `0.0.0`.
+
+## Amendment: the `p-limit` pass (issue #56, 2026-12-18)
+
+Found while building the `p-limit` pass (design Q47); each keeps the decision's intent.
+
+- **Deferred evaluation.** `p-limit` reads `fn` and its arguments when `limit(fn, ...args)` is
+  called; `limit.run(() => fn(...args))` reads them when the task starts. The rewrite is exact
+  when they cannot change in between: literals, `this`, inline functions, and variables declared
+  once and never written. Anything else (a member such as `api.get`, an element `paths[i]`, a
+  `var` loop counter, a call) is still converted, with a `limit-deferred` TODO, as `p-debounce`'s
+  `debounce-fn-signal` is: keeping the whole limiter for a difference that rarely matters would
+  leave most real code unconverted. The same applies to a member-chain `limit.map` mapper.
+- **`await`/`yield` in arguments.** `limit(fn, await x)` cannot move into an arrow; the limiter is
+  kept with `limit-kept` (an inline `pLimit(n)(…)` gets `limit-other`).
+- **Mapper arity.** `limit.map(items, mapper)` passes `mapper` only as many of `(item, index)` as
+  it declares when it is a function with fixed parameters (inline, or a local `function` or
+  `const` never reassigned): the extra argument cannot reach it, and TypeScript rejects the call
+  otherwise. Any other mapper gets both.
+- **`rejectOnClear`** is dropped only when it is a literal or a variable (dropping an expression
+  could drop a side effect); otherwise the creation gets `limit-other`. The options object is
+  re-parsed so it stays on one line.
+- **`limitFunction`** is converted only with an options object literal (a variable would become
+  `{ concurrency: options }`) and not when its result is destructured (`const { clearQueue } =
+  …`); both get `limit-other`. An inline `pLimit(x)` with a variable `x` is converted as the
+  concurrency: an options object in `x` makes `createLimiter` throw a `RangeError` at once.
+- **Kept limiters.** A limiter declared with a type annotation or `export`ed, or whose name is
+  declared twice in one function (ast-types has no block scopes, so two `const limit` in sibling
+  blocks cannot be told apart), is kept with `limit-kept`.
+- **Summary note.** Besides `clear()` always rejecting (with `QueueClearedError`, where
+  `rejectOnClear: true` rejected with an `AbortError`), the note says `fn` is called as a method
+  of its object (`api.get(path)`), where `p-limit` called it without `this`.

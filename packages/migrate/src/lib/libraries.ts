@@ -22,8 +22,10 @@ export const NOTES: Record<Library, string> = {
     'promisepilot also retries TypeErrors that are not network errors, honours Retry-After, and ' +
     'rejects with RetryError (the last error as its cause) when retries run out.',
   'p-limit':
-    "a limiter's clear() always rejects the queued calls (p-limit's rejectOnClear defaulted to " +
-    'false); a synchronous fn still works but TypeScript asks for a promise.',
+    "a limiter's clear() always rejects the queued calls with QueueClearedError (p-limit left " +
+    'them pending, or rejected with an AbortError when rejectOnClear: true); fn is called as a ' +
+    'method of its object (api.get(path)); a synchronous fn still works but TypeScript asks for ' +
+    'a promise.',
   'p-throttle':
     'the rate window is always sliding (as strict: true); non-strict p-throttle used fixed windows.',
   'p-debounce':

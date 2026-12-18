@@ -1026,8 +1026,8 @@ Not re-exported from the root.
 
 ADR 41. `npx @promisepilot/migrate [paths…]` (bin `promisepilot-migrate`, `packages/migrate`)
 rewrites `p-retry`, `p-limit`, `p-throttle` and `p-debounce` usage. **The package (CLI, shared
-transform machinery) and the `p-debounce` pass are implemented; the `p-retry`, `p-limit` and
-`p-throttle` passes are not yet** (files that load only those are skipped).
+transform machinery), the `p-limit` pass and the `p-debounce` pass are implemented; the `p-retry`
+and `p-throttle` passes are not yet** (files that load only those are skipped).
 
 - **Exact or TODO**: a construct is rewritten only when the result behaves the same; otherwise it
   stays with `// TODO(promisepilot-migrate): <reason and fix>` on its statement. A limiter or
@@ -1041,7 +1041,8 @@ transform machinery) and the `p-debounce` pass are implemented; the `p-retry`, `
   concurrency: n })` with `limit(fn, ...args)` → `limit.run(() => fn(...args))`, `activeCount` →
   `pending`, `pendingCount` → `size`, `clearQueue()` → `clear()`, `concurrency = n` →
   `setConcurrency(n)`, `limit.map` → `Promise.all(Array.from(items, …limit.run…))`,
-  `limitFunction` → `createLimiter(…).wrap`; `pThrottle({ limit, interval })` →
+  `limitFunction` → `createLimiter(…).wrap` (a `limit-deferred` TODO where `fn` or an argument
+  may change before the task starts, ADR 41); `pThrottle({ limit, interval })` →
   `createLimiter({ rate: { limit, interval } })` with `throttle(fn)` → `throttle.wrap(fn)`;
   `pDebounce` → `debounceAsync` (`before: true` → `leading: true, trailing: false`),
   `pDebounce.promise(fn)` → `dedupe(fn, { key: () => '' })`. Options without an equivalent

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { renderDetails, renderReadme } from './render.mjs'
 
 const NOTE = '`lib-b` takes no signal.'
+const PM_NOTE = '`lib-pm` takes no signal.'
 const data = {
   node: '24',
   versions: { 'lib-a': '1.0.0', 'lib-b': '2.0.0' },
@@ -39,6 +40,26 @@ const data = {
       operation: '`b(fn)`',
       note: NOTE,
     },
+    {
+      id: 'm',
+      job: 'Memoize',
+      name: '`lib-m`',
+      size: ['a'],
+      signal: 'call',
+      operation: '`m(...args, signal)`',
+      waiting: { kind: 'shared' },
+      listeners: () => {},
+      composition: { kind: 'latest', family: '`latest(lib-m)`' },
+    },
+    {
+      id: 'pm',
+      job: 'Memoize',
+      name: '`lib-pm`',
+      size: ['b'],
+      signal: 'none',
+      operation: '`pm(...args)`',
+      note: PM_NOTE,
+    },
   ],
   results: {
     a: {
@@ -48,6 +69,17 @@ const data = {
     },
     b: {},
     b2: {},
+    m: {
+      waiting: { rejectsEarly: true, callGoesOn: true, otherGetsValue: false, pass: false },
+      listeners: { added: 5, removed: 5, left: 0 },
+      composition: {
+        olderRejects: true,
+        sharedGoesOn: true,
+        unsharedCancelled: true,
+        passed: 3,
+      },
+    },
+    pm: {},
   },
 }
 
@@ -61,10 +93,20 @@ describe('renderReadme', () => {
     expect(readme).toMatch(/\| `lib-b` +\| 0\.50 kB \(light: 0\.25 kB\) \| no¹ +\| +— +\| +— \|/)
   })
 
+  it('prints the memoize rows, with "—" for composition where the library takes no signal', () => {
+    expect(readme).toMatch(
+      /\| Memoize +\| `lib-m` +\| +1\.23 kB \| per call +\| +✗ +\| +0 \| +3\/3 +\|/,
+    )
+    expect(readme).toMatch(/\| Memoize +\| `lib-pm` +\| +0\.50 kB \| no² +\| +— +\| +— \| +— +\|/)
+    // A job without a composition scenario keeps an empty cell.
+    expect(readme).toMatch(/\| Rate limit +\| `lib-b` +\|.*\| +— +\| +— \| +\|/)
+  })
+
   it('numbers each note once, in row order', () => {
     expect(readme.match(/no¹/g)).toHaveLength(2)
     expect(readme).toContain(`¹ ${NOTE}`)
-    expect(readme).not.toContain('²')
+    expect(readme).toContain(`² ${PM_NOTE}`)
+    expect(readme).not.toContain('³')
   })
 
   it('prints the versions and the Node major version', () => {
@@ -86,7 +128,14 @@ describe('renderDetails', () => {
     }
     expect(details).toContain("`import x from 'lib-a'; console.log(x)`")
     expect(details).toMatch(/\| `lib-a` +\| +✓ +\| +✗ +\| +✓ +\| +2\/3 +\|/)
-    expect(details).toContain('Not measured (no signal): `lib-b`¹.')
     expect(details).toContain(`¹ ${NOTE}`)
+  })
+
+  it('has separate tables for the memoize scenarios', () => {
+    // The queue table keeps only the waiting rows; the memoize row gets its own columns.
+    expect(details).toMatch(/\| Concurrency \| `lib-a` +\| +✓ +\| +✓ +\| +✗ +\| +✗ +\|/)
+    expect(details).toMatch(/\| `lib-m` +\| +✓ +\| +✓ +\| +✗ +\| +✗ +\|/)
+    expect(details).toMatch(/\| `latest\(lib-m\)` +\| +✓ +\| +✓ +\| +✓ +\| +3\/3 +\|/)
+    expect(details).toContain('Not measured (no signal): `lib-b`¹, `lib-pm`².')
   })
 })

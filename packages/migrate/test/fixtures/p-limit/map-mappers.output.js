@@ -13,14 +13,10 @@ export function loadAll(ids, mapper) {
     Promise.all(Array.from(ids, (item, index) => limit.run(() => fetch(item, index)))),
     Promise.all(Array.from(ids, (item, index) => limit.run(() => parse(item, index)))),
     Promise.all(Array.from(ids, (item, index) => limit.run(() => mapper(item, index)))),
-    Promise.all(
-      Array.from(ids, (item, index) => limit.run(() => reassignable(item, index)))
-    ),
+    Promise.all(Array.from(ids, (item, index) => limit.run(() => reassignable(item, index)))),
     Promise.all(Array.from(ids, (item) => limit.run(() => constant(item)))),
     Promise.all(Array.from(ids, (item, index) => limit.run(() => rest(item, index)))),
-    Promise.all(
-      Array.from(ids, (item, index) => limit.run(() => notAFunction(item, index)))
-    ),
+    Promise.all(Array.from(ids, (item, index) => limit.run(() => notAFunction(item, index)))),
     Promise.all(Array.from(ids, (item) => limit.run(() => (async () => 1)()))),
   ])
 }

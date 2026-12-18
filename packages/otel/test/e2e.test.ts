@@ -1,6 +1,7 @@
 // End to end: the core's observers and `createFetch` drive `otelObserver` with a real SDK tracer.
 import { SpanStatusCode, trace } from '@opentelemetry/api'
 import { createBreaker } from 'promisepilot/breaker'
+import { memoizeAsync } from 'promisepilot/cache'
 import { createFetch } from 'promisepilot/fetch'
 import { createKeyedLimiter, createLimiter } from 'promisepilot/limiter'
 import {
@@ -8,6 +9,7 @@ import {
   observeHedge,
   observeKeyedLimiter,
   observeLimiter,
+  observeMemoized,
   observeRetry,
 } from 'promisepilot/observe'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
@@ -167,6 +169,32 @@ describe('otelObserver end to end', () => {
     expect(ops.every((s) => s.status.code == SpanStatusCode.ERROR)).toBe(true)
     expect(ops[1]!.events.map((e) => e.name)).toEqual(['exception'])
     expect(byName(spans, 'promisepilot.breaker attempt')).toHaveLength(1)
+  })
+
+  it('observeMemoized: one span per call with the cache result, no attempt spans', async () => {
+    const users = observeMemoized(
+      memoizeAsync(async (id: number) => `user ${id}`),
+      otelObserver({ tracer: env.tracer }),
+      { name: 'users cache' },
+    )
+    const value = await inParent(() => users(1))
+    expect(value).toBe('user 1')
+    let spans = env.spans()
+    const [parent] = byName(spans, 'parent')
+    const [miss] = byName(spans, 'users cache')
+    expect(spans).toHaveLength(2)
+    expect(parentOf(miss!)).toBe(idOf(parent!))
+    expect(miss!.attributes).toMatchObject({
+      [P + 'source']: 'cache',
+      [P + 'cache.result']: 'miss',
+      [P + 'outcome']: 'success',
+    })
+    expect(miss!.status.code).toBe(SpanStatusCode.UNSET)
+    env.reset()
+    expect(await users(1)).toBe('user 1')
+    spans = env.spans()
+    expect(spans).toHaveLength(1)
+    expect(spans[0]!.attributes[P + 'cache.result']).toBe('hit')
   })
 
   it('createFetch: HTTP attributes, a retried 503, and the fetch running in the attempt span', async () => {

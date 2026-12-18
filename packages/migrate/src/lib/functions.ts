@@ -1,6 +1,6 @@
 import type { ASTPath } from 'jscodeshift'
 import type { Node } from './ast'
-import type { Context } from './context'
+import { readsThisOrArguments, type Context } from './context'
 
 /** A call's arguments when it has `min`…`max` of them, no spread and no type arguments. */
 export function plainArguments(call: Node, min: number, max: number): Node[] | undefined {
@@ -23,7 +23,6 @@ export const isFunction = (node: Node): boolean =>
  * (the `AbortSignal` promisepilot passes) can then not reach it.
  */
 export function isExactFunction(ctx: Context, path: ASTPath<Node>): boolean {
-  const { j } = ctx
   const fn = path.value
   if (!isFunction(fn) && fn.type !== 'FunctionDeclaration') return false
   const fixed = fn.params.every(
@@ -33,18 +32,7 @@ export function isExactFunction(ctx: Context, path: ASTPath<Node>): boolean {
       p.type !== 'RestElement' &&
       p.name !== 'this',
   )
-  if (!fixed || fn.type === 'ArrowFunctionExpression') return fixed
-  // `this` and `arguments` inside nested arrows still belong to `fn`.
-  const own = (use: ASTPath) => {
-    let p = use.parent
-    while (p.value.type === 'ArrowFunctionExpression' || !j.Function.check(p.value)) p = p.parent
-    return p.value === fn
-  }
-  const body = j(path)
-  return (
-    !body.find(j.ThisExpression).some(own) &&
-    !body.find(j.Identifier, { name: 'arguments' }).some(own)
-  )
+  return fixed && !readsThisOrArguments(ctx, fn)
 }
 
 /** Pattern nodes an assignment target can be nested in (`[a, { b: c = 1 }] = …`). */

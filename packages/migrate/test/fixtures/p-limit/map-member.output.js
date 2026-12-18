@@ -9,6 +9,4 @@ const api = {
 }
 
 // TODO(promisepilot-migrate): fn and its arguments are now read when the task starts, not when it is queued: check they do not change in between
-exports.load = (ids) => Promise.all(
-  Array.from(new Set(ids), (item, index) => limit.run(() => api.fetchItem(item, index)))
-)
+exports.load = (ids) => Promise.all(Array.from(new Set(ids), (item, index) => limit.run(() => api.fetchItem(item, index))))

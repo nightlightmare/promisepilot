@@ -3,8 +3,8 @@
 [![npm](https://img.shields.io/npm/v/@promisepilot/migrate)](https://www.npmjs.com/package/@promisepilot/migrate)
 [![license](https://img.shields.io/npm/l/@promisepilot/migrate)](https://github.com/nightlightmare/promisepilot/blob/main/LICENSE)
 
-A codemod that moves code from `p-limit` and `p-debounce` to
-[promisepilot](https://github.com/nightlightmare/promisepilot#readme), with `p-retry` and
+A codemod that moves code from `p-retry`, `p-limit` and `p-debounce` to
+[promisepilot](https://github.com/nightlightmare/promisepilot#readme), with
 `p-throttle` to follow. It rewrites a construct only when the result behaves the same; everything
 else stays as it was, with a `// TODO(promisepilot-migrate): …` comment that says what differs and
 what to do. It never changes behaviour silently.
@@ -54,10 +54,53 @@ that apply to every converted call; and the next steps.
 
 | Package      | Status                                    |
 | ------------ | ----------------------------------------- |
+| `p-retry`    | converted (below)                         |
 | `p-limit`    | converted (below)                         |
 | `p-debounce` | converted (below)                         |
-| `p-retry`    | not yet: files are left untouched for now |
 | `p-throttle` | not yet: files are left untouched for now |
+
+### `p-retry`
+
+`p-retry`'s defaults differ from `retry`'s (10 retries from 1 s doubling without a cap or jitter,
+against 3 from 200 ms with full jitter), so the codemod writes them out: the migrated call waits
+exactly as before, and you can drop the values you do not need.
+
+| `p-retry`                                                                                                                  | promisepilot                                                                                          |
+| -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `pRetry(input, options)`                                                                                                   | `retry(input, options)` (`pRetry<T>` keeps its type argument)                                         |
+| `makeRetriable(fn, options)`                                                                                               | `retryable(fn, options)`; a method reference or a `function` that reads `this` + TODO `retry-this`    |
+| an inline `input` with no parameter                                                                                        | unchanged                                                                                             |
+| an inline `input` with one parameter `n`                                                                                   | `({ attempt: n })` (both 1-based)                                                                     |
+| any other `input` `f` (a reference, a default or destructured parameter, a function using `arguments`)                     | `({ attempt }) => f(attempt)`; an expression other than a name or property chain + TODO `retry-input` |
+| `retries`, `factor`, `signal`                                                                                              | same name                                                                                             |
+| `minTimeout`, `maxTimeout`                                                                                                 | `minDelay`, `maxDelay`                                                                                |
+| no `retries`, `minTimeout`, `maxTimeout`, `randomize`                                                                      | `retries: 10`, `minDelay: 1000`, `maxDelay: Infinity`, `jitter: 'none'`                               |
+| `randomize: false`                                                                                                         | `jitter: 'none'`                                                                                      |
+| `randomize: true` or an expression                                                                                         | `jitter: 'full'` (or `x ? 'full' : 'none'`) + TODO `retry-randomize`                                  |
+| `maxRetryTime: Infinity`                                                                                                   | dropped (the default)                                                                                 |
+| `maxRetryTime: ms`                                                                                                         | `totalTimeout: ms` + TODO `retry-max-retry-time`                                                      |
+| `shouldRetry: ({ error, attemptNumber, retriesLeft }) => …` (only those keys, any local names)                             | `shouldRetry: (error, { attempt: attemptNumber, retriesLeft }) => …`                                  |
+| any other `shouldRetry`                                                                                                    | kept + TODO `retry-should-retry`                                                                      |
+| `onFailedAttempt`, `shouldConsumeRetry`, `unref`                                                                           | kept + TODO `retry-on-failed-attempt`, `retry-should-consume-retry`, `retry-unref`                    |
+| options in a variable, with a spread or an unknown key                                                                     | passed through + TODO `retry-options`                                                                 |
+| `new AbortError('message')` (a string or template literal)                                                                 | `new StopRetry('message')` + TODO `retry-stop`                                                        |
+| `new AbortError(x)`, any other `x`                                                                                         | `new StopRetry(undefined, { cause: x })` + TODO `retry-stop`                                          |
+| `x instanceof AbortError`                                                                                                  | `x instanceof StopRetry`                                                                              |
+| any other use (`AbortError` extended or passed around, `pRetry` exported, spread or missing arguments, `makeRetriable<T>`) | kept + TODO `retry-other` (for `AbortError`, on every use: it converts completely or not at all)      |
+
+`maxDelay: Infinity` is what `p-retry` used: `retry` accepts it and waits the same 1 s, 2 s, …,
+512 s for the default 10 retries (checked by a test against the real `p-retry`). `p-retry` caps every
+delay at `setTimeout`'s limit (2 147 483 647 ms, about 24.8 days) and `retry` does not, so when the
+options are literals whose longest delay could pass that limit (`retries: 30`, say) or are not all
+literals, the codemod writes `maxDelay: 2147483647` instead, which gives the same delays.
+
+`p-retry`'s `AbortError` and promisepilot's own `AbortError` (a cancellation) are unrelated; the
+codemod never imports promisepilot's, so the names do not collide.
+
+Differences that apply to every converted call, printed once in the summary: `retry` also retries
+`TypeError`s that are not network errors (`p-retry` rejected with them at once), honours a
+`Retry-After` on the error, and rejects with `RetryError` (the last error as its `cause`, every
+attempt in `attempts`) when retries run out, where `p-retry` rejected with the last error itself.
 
 ### `p-limit`
 
@@ -116,13 +159,14 @@ with its error, where `p-debounce` resolved them with `undefined`.
 
 ### Imports
 
-- Recognised: `import pDebounce from 'p-debounce'` (any local name, or `{ default as x }`), named
-  imports such as `import { limitFunction } from 'p-limit'`, `const x = require('p-debounce')`,
-  `const x = require('p-debounce').default` and destructured `require`
-  (`const { default: x, limitFunction } = require('p-limit')`) at the top level of the file.
+- Recognised: `import pDebounce from 'p-debounce'` (any local name, or `{ default as x }`),
+  named and aliased imports (`import pRetry, { makeRetriable, AbortError as Stop } from 'p-retry'`,
+  `import { limitFunction } from 'p-limit'`), `const x = require('p-retry')`,
+  `const x = require('p-retry').default` and destructured `require`
+  (`const { default: x, AbortError } = require('p-retry')`) at the top level of the file.
 - New names come from `'promisepilot'` in the file's module system (`import` or `require`), merged
   into an existing promisepilot import. A name already used in the file is imported under an alias
-  (`debounceAsync as pilotDebounceAsync`).
+  (`retry as pilotRetry`).
 - Only references that resolve to the import are rewritten: a local variable or parameter named
   like it is left alone.
 - The source import is removed once nothing uses it; otherwise it stays next to the new one.
@@ -132,22 +176,33 @@ with its error, where `p-debounce` resolved them with `undefined`.
 A TODO is one line comment above the statement it concerns. Running the codemod again adds no
 second copy. Fix the code, then delete the comment.
 
-| Kind                   | Message                                                                                                                                    | Manual fix                                                                                                                                                                                                                               |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `limit-kept`           | this limiter is kept: one of its uses cannot be converted (passed, returned, exported, reassigned, …); convert it to createLimiter by hand | Find the use the codemod could not map (see the `p-limit` table). Where the limiter only travels, pass the promisepilot limiter and change the callee to `limiter.run(() => fn(...args))`; then convert every use by hand.               |
-| `limit-clear`          | clear() rejects the queued calls with QueueClearedError (clearQueue() left them pending): handle that rejection where they are awaited     | The queued calls' promises now reject: catch `QueueClearedError` where they are awaited (`Promise.allSettled`, or `.catch((e) => { if (!(e instanceof QueueClearedError)) throw e })`).                                                  |
-| `limit-deferred`       | fn and its arguments are now read when the task starts, not when it is queued: check they do not change in between                         | A queued task now reads `fn` and its arguments when it starts. If one can change in between (a loop counter declared with `var`, a mutated object), copy it into a `const` first: `const path = paths[i]; limit.run(() => fetch(path))`. |
-| `limit-function-clear` | the wrapped function has no clearQueue(): keep the createLimiter in a variable and call its clear()                                        | `const limiter = createLimiter({ concurrency })`, `const limited = limiter.wrap(fn)`, and call `limiter.clear()`.                                                                                                                        |
-| `limit-other`          | this use of p-limit is not converted: rewrite it with createLimiter by hand                                                                | Write the limiter as `const limit = pLimit(n)` with a plain call and run the codemod again, or convert it by hand.                                                                                                                       |
-| `debounce-fn-signal`   | fn now gets an AbortSignal as an extra last argument: check it has no optional or rest parameter                                           | `debounceAsync` calls `fn(...args, signal)`. If `fn` has an optional, default or rest parameter (or reads `arguments`), the signal lands in it: wrap it, `debounceAsync((q) => search(q), 300)`, or use the signal.                      |
-| `debounce-signal`      | the signal option was dropped: call the debounced function's cancel() when it aborts                                                       | `signal.addEventListener('abort', () => debounced.cancel(), { once: true })`.                                                                                                                                                            |
-| `debounce-after`       | pDebounce.promise with `after: true` has no promisepilot equivalent: kept as is                                                            | Keep `p-debounce` for this call, or queue the latest arguments yourself while a call runs.                                                                                                                                               |
-| `debounce-other`       | this use of p-debounce is not converted: rewrite it with debounceAsync by hand                                                             | Write the call with literal options (`{ before: true }` → `{ leading: true, trailing: false }`) and run the codemod again, or convert it by hand.                                                                                        |
-| `namespace-import`     | `import * as` is not converted: import the default export by name and run the codemod again                                                | `import pDebounce from 'p-debounce'`, then run the codemod again.                                                                                                                                                                        |
-| `re-export`            | re-exports are not converted: re-export the promisepilot equivalent by hand                                                                | `export { debounceAsync } from 'promisepilot'` (the API differs, so check the importers).                                                                                                                                                |
-| `dynamic-import`       | dynamic import() is not converted: convert the code that uses it by hand                                                                   | `const { debounceAsync } = await import('promisepilot')` and convert the calls.                                                                                                                                                          |
-| `require`              | this require() is not converted: use a top-level `const x = require(…)` or destructure it                                                  | Move the `require` to a top-level `const`, then run the codemod again.                                                                                                                                                                   |
-| `type-only`            | a type from the source package is kept: use promisepilot's types instead                                                                   | `Options` → `DebounceOptions`; `ReturnType<typeof pDebounce>` → `DebouncedFn<Args, Result>`; p-limit's `LimitFunction` → `Limiter`. Then remove the import.                                                                              |
+| Kind                         | Message                                                                                                                                    | Manual fix                                                                                                                                                                                                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `retry-input`                | the input expression is now evaluated on every attempt: move it into a variable if that matters                                            | `p-retry` evaluated `pRetry(makeFn(), …)`'s `makeFn()` once; the rewrite calls it per attempt. If that matters, `const fn = makeFn()` before the call and pass `({ attempt }) => fn(attempt)`.                                           |
+| `retry-this`                 | retryable calls fn without `this`: bind the method if it reads `this`                                                                      | `makeRetriable` passed the wrapper's `this` on. If `fn` uses `this`, pass `client.get.bind(client)` or `(...args) => client.get(...args)`.                                                                                               |
+| `retry-randomize`            | jitter: 'full' waits a random 0-100 % of the delay (p-retry's randomize waited 100-200 %): check the delays                                | Keep `'full'` (shorter waits, as most retry advice suggests), or use `jitter: 'equal'` (50–100 %) with a doubled `minDelay` to stay close to the old 100–200 %.                                                                          |
+| `retry-max-retry-time`       | maxRetryTime is now totalTimeout: it also aborts the running attempt and rejects with TimeoutError                                         | `p-retry` let the running attempt finish and stopped retrying; `totalTimeout` aborts the attempt's signal and rejects with `TimeoutError`. Catch that, or drop the option.                                                               |
+| `retry-should-retry`         | shouldRetry now gets (error, { attempt, retriesLeft, elapsed }): rewrite it for these arguments                                            | `shouldRetry: (error, { attempt, retriesLeft }) => …`. Before `p-retry` 7 the callback got the error with `attemptNumber` and `retriesLeft` on it; `retryDelay`/`retriesConsumed` have no equivalent.                                    |
+| `retry-on-failed-attempt`    | onFailedAttempt has no exact equivalent: move it to onRetry (not called after the last attempt)                                            | `onRetry: (error, { attempt, retriesLeft, delay }) => …` runs before each pause; for the last failure, catch the rejection (`RetryError`). Unlike `onFailedAttempt` it is not awaited.                                                   |
+| `retry-should-consume-retry` | shouldConsumeRetry has no promisepilot equivalent: every failed attempt now uses a retry                                                   | Raise `retries`, or decide in `shouldRetry` and loop around `retry` yourself for failures that should not count.                                                                                                                         |
+| `retry-unref`                | unref has no promisepilot equivalent: a pending retry keeps the process alive                                                              | Drop it, or abort a `signal` on shutdown so the pending pause ends.                                                                                                                                                                      |
+| `retry-options`              | options passed through as is: rename minTimeout/maxTimeout/randomize/maxRetryTime and write out p-retry's defaults                         | Write the options as an object literal and run the codemod again, or rename them by hand and add `retries: 10, minDelay: 1000, maxDelay: Infinity, jitter: 'none'` where unset.                                                          |
+| `retry-stop`                 | retry rejects with this StopRetry (p-retry rejected with the error it wrapped): check what catches it                                      | Catch `StopRetry` (its `message` or `cause` holds what `AbortError` wrapped), or unwrap it: `catch (e) { throw e instanceof StopRetry && e.cause ? e.cause : e }`.                                                                       |
+| `retry-other`                | this use of p-retry is not converted: rewrite it with retry or retryable by hand                                                           | Call `pRetry`/`makeRetriable` directly with literal arguments and run the codemod again, or convert by hand; replace `class X extends AbortError` with `extends StopRetry`.                                                              |
+| `limit-kept`                 | this limiter is kept: one of its uses cannot be converted (passed, returned, exported, reassigned, …); convert it to createLimiter by hand | Find the use the codemod could not map (see the `p-limit` table). Where the limiter only travels, pass the promisepilot limiter and change the callee to `limiter.run(() => fn(...args))`; then convert every use by hand.               |
+| `limit-clear`                | clear() rejects the queued calls with QueueClearedError (clearQueue() left them pending): handle that rejection where they are awaited     | The queued calls' promises now reject: catch `QueueClearedError` where they are awaited (`Promise.allSettled`, or `.catch((e) => { if (!(e instanceof QueueClearedError)) throw e })`).                                                  |
+| `limit-deferred`             | fn and its arguments are now read when the task starts, not when it is queued: check they do not change in between                         | A queued task now reads `fn` and its arguments when it starts. If one can change in between (a loop counter declared with `var`, a mutated object), copy it into a `const` first: `const path = paths[i]; limit.run(() => fetch(path))`. |
+| `limit-function-clear`       | the wrapped function has no clearQueue(): keep the createLimiter in a variable and call its clear()                                        | `const limiter = createLimiter({ concurrency })`, `const limited = limiter.wrap(fn)`, and call `limiter.clear()`.                                                                                                                        |
+| `limit-other`                | this use of p-limit is not converted: rewrite it with createLimiter by hand                                                                | Write the limiter as `const limit = pLimit(n)` with a plain call and run the codemod again, or convert it by hand.                                                                                                                       |
+| `debounce-fn-signal`         | fn now gets an AbortSignal as an extra last argument: check it has no optional or rest parameter                                           | `debounceAsync` calls `fn(...args, signal)`. If `fn` has an optional, default or rest parameter (or reads `arguments`), the signal lands in it: wrap it, `debounceAsync((q) => search(q), 300)`, or use the signal.                      |
+| `debounce-signal`            | the signal option was dropped: call the debounced function's cancel() when it aborts                                                       | `signal.addEventListener('abort', () => debounced.cancel(), { once: true })`.                                                                                                                                                            |
+| `debounce-after`             | pDebounce.promise with `after: true` has no promisepilot equivalent: kept as is                                                            | Keep `p-debounce` for this call, or queue the latest arguments yourself while a call runs.                                                                                                                                               |
+| `debounce-other`             | this use of p-debounce is not converted: rewrite it with debounceAsync by hand                                                             | Write the call with literal options (`{ before: true }` → `{ leading: true, trailing: false }`) and run the codemod again, or convert it by hand.                                                                                        |
+| `namespace-import`           | `import * as` is not converted: import the default export by name and run the codemod again                                                | `import pDebounce from 'p-debounce'`, then run the codemod again.                                                                                                                                                                        |
+| `re-export`                  | re-exports are not converted: re-export the promisepilot equivalent by hand                                                                | `export { debounceAsync } from 'promisepilot'` (the API differs, so check the importers).                                                                                                                                                |
+| `dynamic-import`             | dynamic import() is not converted: convert the code that uses it by hand                                                                   | `const { debounceAsync } = await import('promisepilot')` and convert the calls.                                                                                                                                                          |
+| `require`                    | this require() is not converted: use a top-level `const x = require(…)` or destructure it                                                  | Move the `require` to a top-level `const`, then run the codemod again.                                                                                                                                                                   |
+| `type-only`                  | a type from the source package is kept: use promisepilot's types instead                                                                   | `p-debounce`'s `Options` → `DebounceOptions`; `ReturnType<typeof pDebounce>` → `DebouncedFn<Args, Result>`; `p-retry`'s `Options` → `RetryOptions`; `p-limit`'s `LimitFunction` → `Limiter`. Then remove the import.                     |
 
 ## Limits
 

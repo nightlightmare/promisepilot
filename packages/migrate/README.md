@@ -3,9 +3,9 @@
 [![npm](https://img.shields.io/npm/v/@promisepilot/migrate)](https://www.npmjs.com/package/@promisepilot/migrate)
 [![license](https://img.shields.io/npm/l/@promisepilot/migrate)](https://github.com/nightlightmare/promisepilot/blob/main/LICENSE)
 
-A codemod that moves code from `p-debounce` to
-[promisepilot](https://github.com/nightlightmare/promisepilot#readme), with `p-retry`, `p-limit` and
-`p-throttle` to follow. It rewrites a construct only when the result behaves the same; everything
+A codemod that moves code from `p-debounce` and `p-throttle` to
+[promisepilot](https://github.com/nightlightmare/promisepilot#readme), with `p-retry` and `p-limit`
+to follow. It rewrites a construct only when the result behaves the same; everything
 else stays as it was, with a `// TODO(promisepilot-migrate): …` comment that says what differs and
 what to do. It never changes behaviour silently.
 
@@ -55,9 +55,9 @@ that apply to every converted call; and the next steps.
 | Package      | Status                                    |
 | ------------ | ----------------------------------------- |
 | `p-debounce` | converted (below)                         |
+| `p-throttle` | converted (below)                         |
 | `p-retry`    | not yet: files are left untouched for now |
 | `p-limit`    | not yet: files are left untouched for now |
-| `p-throttle` | not yet: files are left untouched for now |
 
 ### `p-debounce`
 
@@ -77,6 +77,35 @@ aborts the one still running (its `AbortSignal` fires) and its callers get the n
 `p-debounce` let both run; with `before: true`, calls in a burst whose leading call failed reject
 with its error, where `p-debounce` resolved them with `undefined`.
 
+### `p-throttle`
+
+A throttle shares one budget across every function it wraps; so does one limiter shared through
+`.wrap`. A throttle is converted with all of its uses or not at all.
+
+| `p-throttle`                                                                                                           | promisepilot                                                    |
+| ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `const throttle = pThrottle({ limit, interval })`                                                                      | `const throttle = createLimiter({ rate: { limit, interval } })` |
+| `throttle(fn)`                                                                                                         | `throttle.wrap(fn)`                                             |
+| inline `pThrottle({ limit, interval })(fn)`                                                                            | `createLimiter({ rate: { limit, interval } }).wrap(fn)`         |
+| `{ strict: true }` or `{ strict: false }`                                                                              | dropped (the window always slides)                              |
+| `{ signal }`, `{ onDelay }`, `{ weight }`                                                                              | kept + TODO `throttle-no-equivalent`                            |
+| options not an object literal (a variable, a spread, a computed key, a getter), or `limit`/`interval` missing          | kept + TODO `throttle-options`                                  |
+| a literal `limit` that is not an integer ≥ 1 or a literal `interval` that is not > 0 (`limit: 0`, `interval: 0`)       | kept + TODO `throttle-range`                                    |
+| the throttle used other than as `throttle(fn)` (exported, passed around, bound with `let`, called with more arguments) | kept + TODO `throttle-escapes`                                  |
+| `.isEnabled`, `.queueSize`, `.abort` on a throttled function bound with `const`                                        | TODO `throttle-property` at the use                             |
+| an inline `function` that reads `this`                                                                                 | converted + TODO `throttle-this`                                |
+| anything else (`pThrottle` passed around or exported, a named import)                                                  | kept + TODO `throttle-other`                                    |
+
+Differences that apply to every converted throttle, printed once in the summary: the window
+slides, at most `limit` starts in any `interval`. Non-strict `p-throttle` used fixed windows, which
+let up to twice `limit` calls start around a window boundary; strict `p-throttle` also spaced queued
+calls `interval / limit` apart once the window was full, so in a burst longer than `limit + 1` calls
+the later ones may now start sooner (never more than `limit` per `interval`). The wrapped function
+is called without the caller's `this`. A `limit` or `interval` that is not a literal cannot be
+checked: `createLimiter` throws a `RangeError` for a `limit` that is not an integer ≥ 1 or an
+`interval` that is not > 0. A synchronous `fn` still works, but TypeScript asks for one that returns
+a promise.
+
 ### Imports
 
 - Recognised: `import pDebounce from 'p-debounce'` (any local name, or `{ default as x }`),
@@ -94,17 +123,24 @@ with its error, where `p-debounce` resolved them with `undefined`.
 A TODO is one line comment above the statement it concerns. Running the codemod again adds no
 second copy. Fix the code, then delete the comment.
 
-| Kind                 | Message                                                                                          | Manual fix                                                                                                                                                                                                          |
-| -------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `debounce-fn-signal` | fn now gets an AbortSignal as an extra last argument: check it has no optional or rest parameter | `debounceAsync` calls `fn(...args, signal)`. If `fn` has an optional, default or rest parameter (or reads `arguments`), the signal lands in it: wrap it, `debounceAsync((q) => search(q), 300)`, or use the signal. |
-| `debounce-signal`    | the signal option was dropped: call the debounced function's cancel() when it aborts             | `signal.addEventListener('abort', () => debounced.cancel(), { once: true })`.                                                                                                                                       |
-| `debounce-after`     | pDebounce.promise with `after: true` has no promisepilot equivalent: kept as is                  | Keep `p-debounce` for this call, or queue the latest arguments yourself while a call runs.                                                                                                                          |
-| `debounce-other`     | this use of p-debounce is not converted: rewrite it with debounceAsync by hand                   | Write the call with literal options (`{ before: true }` → `{ leading: true, trailing: false }`) and run the codemod again, or convert it by hand.                                                                   |
-| `namespace-import`   | `import * as` is not converted: import the default export by name and run the codemod again      | `import pDebounce from 'p-debounce'`, then run the codemod again.                                                                                                                                                   |
-| `re-export`          | re-exports are not converted: re-export the promisepilot equivalent by hand                      | `export { debounceAsync } from 'promisepilot'` (the API differs, so check the importers).                                                                                                                           |
-| `dynamic-import`     | dynamic import() is not converted: convert the code that uses it by hand                         | `const { debounceAsync } = await import('promisepilot')` and convert the calls.                                                                                                                                     |
-| `require`            | this require() is not converted: use a top-level `const x = require(…)` or destructure it        | Move the `require` to a top-level `const`, then run the codemod again.                                                                                                                                              |
-| `type-only`          | a type from the source package is kept: use promisepilot's types instead                         | `Options` → `DebounceOptions`; `ReturnType<typeof pDebounce>` → `DebouncedFn<Args, Result>`. Then remove the import.                                                                                                |
+| Kind                     | Message                                                                                                           | Manual fix                                                                                                                                                                                                                                        |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `debounce-fn-signal`     | fn now gets an AbortSignal as an extra last argument: check it has no optional or rest parameter                  | `debounceAsync` calls `fn(...args, signal)`. If `fn` has an optional, default or rest parameter (or reads `arguments`), the signal lands in it: wrap it, `debounceAsync((q) => search(q), 300)`, or use the signal.                               |
+| `debounce-signal`        | the signal option was dropped: call the debounced function's cancel() when it aborts                              | `signal.addEventListener('abort', () => debounced.cancel(), { once: true })`.                                                                                                                                                                     |
+| `debounce-after`         | pDebounce.promise with `after: true` has no promisepilot equivalent: kept as is                                   | Keep `p-debounce` for this call, or queue the latest arguments yourself while a call runs.                                                                                                                                                        |
+| `debounce-other`         | this use of p-debounce is not converted: rewrite it with debounceAsync by hand                                    | Write the call with literal options (`{ before: true }` → `{ leading: true, trailing: false }`) and run the codemod again, or convert it by hand.                                                                                                 |
+| `throttle-options`       | p-throttle options other than a literal { limit, interval, strict } are not converted: this throttle is kept      | Write the options as a literal, `pThrottle({ limit: 2, interval: 1000 })`, and run the codemod again, or use `createLimiter({ rate: { limit, interval } })` and `.wrap` by hand.                                                                  |
+| `throttle-no-equivalent` | signal, onDelay and weight have no promisepilot equivalent: this throttle is kept                                 | Keep `p-throttle` for this throttle, or drop the option: for `signal`, pass a signal per call with `limiter.run((signal) => fn(…), { signal })`, or call `limiter.clear()` when it aborts; for `onDelay`, compare `limiter.size` before the call. |
+| `throttle-range`         | createLimiter needs an integer limit ≥ 1 and an interval > 0: this throttle is kept                               | `interval: 0` throttles nothing: call the function directly. Otherwise pick an integer `limit` ≥ 1 and run the codemod again.                                                                                                                     |
+| `throttle-escapes`       | this throttle is used other than as throttle(fn): it is kept; convert it and its uses by hand                     | Make the throttle a `const` used only as `throttle(fn)` and run the codemod again, or convert it by hand: `createLimiter({ rate })`, every `throttle(fn)` → `limiter.wrap(fn)`, including in the modules it is passed to.                         |
+| `throttle-property`      | isEnabled, queueSize and abort do not exist on a wrapped function: use the limiter's size, pause() or clear()     | `queueSize` → `limiter.size`; `isEnabled = false` → `limiter.pause()` (queued calls wait instead of running unthrottled), `true` → `limiter.resume()`; `abort()` → `limiter.clear()` (queued calls reject with `QueueClearedError`).              |
+| `throttle-this`          | the wrapped function no longer gets the caller's `this`: bind it to its object or rewrite it as an arrow function | `.wrap` calls `fn(...args)`. Refer to the object by name (`counter.count`), or wrap a bound function, `limiter.wrap(fn.bind(counter))`.                                                                                                           |
+| `throttle-other`         | this use of p-throttle is not converted: rewrite it with createLimiter({ rate }) by hand                          | Import the default export (`import pThrottle from 'p-throttle'`) and call it directly, then run the codemod again, or use `createLimiter({ rate: { limit, interval } })` by hand.                                                                 |
+| `namespace-import`       | `import * as` is not converted: import the default export by name and run the codemod again                       | `import pDebounce from 'p-debounce'` (or `pThrottle from 'p-throttle'`), then run the codemod again.                                                                                                                                              |
+| `re-export`              | re-exports are not converted: re-export the promisepilot equivalent by hand                                       | `export { debounceAsync } from 'promisepilot'` or `createLimiter` (the API differs, so check the importers).                                                                                                                                      |
+| `dynamic-import`         | dynamic import() is not converted: convert the code that uses it by hand                                          | `const { debounceAsync } = await import('promisepilot')` and convert the calls.                                                                                                                                                                   |
+| `require`                | this require() is not converted: use a top-level `const x = require(…)` or destructure it                         | Move the `require` to a top-level `const`, then run the codemod again.                                                                                                                                                                            |
+| `type-only`              | a type from the source package is kept: use promisepilot's types instead                                          | `Options` → `DebounceOptions`; `ReturnType<typeof pDebounce>` → `DebouncedFn<Args, Result>`; p-throttle's `Options` → `LimiterOptions`, `ThrottledFunction<F>` → `F`. Then remove the import.                                                     |
 
 ## Limits
 

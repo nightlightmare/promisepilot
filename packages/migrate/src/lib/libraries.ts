@@ -28,8 +28,9 @@ export const NOTES: Record<Library, string> = {
     'the rate window slides: at most limit starts in any interval. Non-strict p-throttle used ' +
     'fixed windows (up to 2 × limit around a boundary); strict p-throttle also spaced queued ' +
     'calls interval / limit apart, so a long burst may now start sooner. The wrapped function ' +
-    "no longer gets the caller's this; a synchronous fn still works but TypeScript asks for a " +
-    'promise.',
+    "no longer gets the caller's this. createLimiter throws a RangeError for a limit that is not " +
+    'an integer ≥ 1 or an interval that is not > 0; a synchronous fn still works but TypeScript ' +
+    'asks for a promise.',
   'p-debounce':
     'a newer invocation now aborts the one still running (its AbortSignal fires) and its callers ' +
     'get the newer result; with before: true, calls whose leading call failed now reject with ' +

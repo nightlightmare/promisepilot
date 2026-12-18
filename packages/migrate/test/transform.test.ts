@@ -64,12 +64,12 @@ describe('reporting', () => {
     const log = join(temp, 'others.jsonl')
     const source = [
       "import pDebounce from 'p-debounce'",
-      "import pLimit from 'p-limit'",
-      'export const d = pDebounce(async () => pLimit(1)(async () => 1), 1)',
+      "import pRetry from 'p-retry'",
+      'export const d = pDebounce(async () => pRetry(async () => 1), 1)',
       '',
     ].join('\n')
     run('a.js', source, { promisepilotLog: log })
-    expect(JSON.parse(readFileSync(log, 'utf8')).imported).toEqual(['p-limit'])
+    expect(JSON.parse(readFileSync(log, 'utf8')).imported).toEqual(['p-retry'])
   })
 
   test('findTodos ignores TODO comments whose text was edited by hand', () => {

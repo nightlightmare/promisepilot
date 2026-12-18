@@ -1,6 +1,6 @@
 import type { ASTPath } from 'jscodeshift'
 import { literalValue, nameOf, propertyKey, type Node } from '../lib/ast'
-import { addTodo, parseExpression, readsThisOrArguments, type Context } from '../lib/context'
+import { addTodo, parseExpression, type Context } from '../lib/context'
 import type { Pass, PassInput } from './pass'
 
 /**
@@ -107,6 +107,7 @@ function convertPromise({ ctx, imports, binding }: PassInput, ref: ASTPath): boo
  * argument `debounceAsync` passes can then not reach it.
  */
 function isExactFunction(ctx: Context, path: ASTPath<Node>): boolean {
+  const { j } = ctx
   const fn = path.value
   const arrow = fn.type === 'ArrowFunctionExpression'
   if (!arrow && fn.type !== 'FunctionExpression') return false
@@ -117,5 +118,16 @@ function isExactFunction(ctx: Context, path: ASTPath<Node>): boolean {
       p.type !== 'RestElement' &&
       p.name !== 'this',
   )
-  return fixed && !readsThisOrArguments(ctx, fn)
+  if (!fixed || arrow) return fixed
+  // `this` and `arguments` inside nested arrows still belong to `fn`.
+  const own = (use: ASTPath) => {
+    let p = use.parent
+    while (p.value.type === 'ArrowFunctionExpression' || !j.Function.check(p.value)) p = p.parent
+    return p.value === fn
+  }
+  const body = j(path)
+  return (
+    !body.find(j.ThisExpression).some(own) &&
+    !body.find(j.Identifier, { name: 'arguments' }).some(own)
+  )
 }

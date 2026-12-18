@@ -13,6 +13,7 @@ export default defineConfig({
     testing: 'src/testing/index.ts',
     observe: 'src/observe/index.ts',
     fetch: 'src/fetch/index.ts',
+    cache: 'src/cache/index.ts',
   },
   format: ['esm', 'cjs'],
   dts: true,

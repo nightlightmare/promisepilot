@@ -13,11 +13,15 @@ import { createLimiter, retry } from '../dist/index.js'
 const TASKS = 100_000
 const CALLS = 10_000
 const time = Number(process.env.BENCH_TIME ?? 2_000)
-// bottleneck spends about 2.5 ms per task (a timer per job), so one iteration of 100 000 tasks
-// takes minutes. It keeps the same task count but runs in its own bench with a fixed number of
-// samples instead of tinybench's minimum of 64: see docs/benchmarks.md.
-const slowIterations = Number(process.env.BENCH_SLOW_ITERATIONS ?? 3)
-const slow = { iterations: slowIterations, time: 0, warmupIterations: 1, warmupTime: 0 }
+// bottleneck spends milliseconds per task (it waits on a timer between jobs), so one iteration of
+// 100 000 tasks takes many minutes and tinybench's minimum of 64 samples would take days. It keeps
+// the same task count but runs in its own bench with a fixed number of samples and no warmup
+// (BENCH_SLOW_ITERATIONS, default 2): see docs/benchmarks.md.
+const slow = {
+  iterations: Number(process.env.BENCH_SLOW_ITERATIONS ?? 2),
+  time: 0,
+  warmup: false,
+}
 
 const task = async () => 1
 const drain = (run) => {

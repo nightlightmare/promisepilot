@@ -92,6 +92,41 @@ describe('options', () => {
     expect(run('a.js', source, only === undefined ? {} : { only }).output).toBe(output)
   })
 
+  test.each([
+    [
+      'p-limit',
+      [
+        "import pDebounce from 'p-debounce'",
+        "import { createLimiter } from 'promisepilot'",
+        'const limit = createLimiter({ concurrency: 2 })',
+        'export const d = pDebounce(async () => limit.run(async () => 1), 1)',
+      ],
+      ['p-limit'],
+    ],
+    [
+      'p-debounce',
+      [
+        "import { debounceAsync } from 'promisepilot'",
+        "import pLimit from 'p-limit'",
+        'const limit = pLimit(2)',
+        'export const d = debounceAsync(async () => limit(async () => 1), 1)',
+      ],
+      ['p-debounce'],
+    ],
+  ])('only: %s converts that package and leaves the other', (only, lines, converted) => {
+    const log = join(temp, `only-${only}.jsonl`)
+    const both = [
+      "import pDebounce from 'p-debounce'",
+      "import pLimit from 'p-limit'",
+      'const limit = pLimit(2)',
+      'export const d = pDebounce(async () => limit(async () => 1), 1)',
+      '',
+    ].join('\n')
+    expect(run('a.js', both, { only, promisepilotLog: log }).output).toBe([...lines, ''].join('\n'))
+    const record = JSON.parse(readFileSync(log, 'utf8'))
+    expect(record.converted).toEqual(converted)
+  })
+
   test('promisepilotParser forces a parser (flow for a .js file)', () => {
     const flow =
       "// @flow\nimport pDebounce from 'p-debounce'\nconst d = pDebounce(async (q: string) => q, 1)\n"

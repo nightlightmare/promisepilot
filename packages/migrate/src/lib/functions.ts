@@ -91,18 +91,19 @@ export function isStable(ctx: Context, path: ASTPath<Node>): boolean {
     .some((p: ASTPath<Node>) => isWrite(p) && p.scope.lookup(name) === scope)
 }
 
+const suspend = (node: Node) => node.type === 'AwaitExpression' || node.type === 'YieldExpression'
+
 /**
  * `true` when the expression at `path` contains an `await` or `yield` of the enclosing function
  * (not of a function nested in it): moved into a new arrow, it would no longer parse.
  */
 export function suspends(ctx: Context, path: ASTPath<Node>): boolean {
   const { j } = ctx
-  const own = (use: ASTPath) => {
+  const own = (use: ASTPath<Node>) => {
     let p = use.parent
     while (p.value !== path.value && !j.Function.check(p.value)) p = p.parent
     return !j.Function.check(p.value)
   }
-  const suspend = (node: Node) => node.type === 'AwaitExpression' || node.type === 'YieldExpression'
   // `find` looks at descendants only.
   return suspend(path.value) || j(path).find(j.Node, suspend).some(own)
 }

@@ -106,12 +106,14 @@ function convertLimiter({ ctx, imports, binding }: PassInput, ref: ASTPath): boo
   const parent = created.parent.value
   const inline = parent.type === 'CallExpression' && created.name === 'callee'
   const declared =
-    parent.type === 'VariableDeclarator' && created.name === 'init' && parent.id.type === 'Identifier'
+    parent.type === 'VariableDeclarator' &&
+    created.name === 'init' &&
+    parent.id.type === 'Identifier'
   const edits = inline
     ? [callEdit(ctx, created.parent)]
     : declared &&
-      !parent.id.typeAnnotation &&
-      created.parent.parent.parent.value.type !== 'ExportNamedDeclaration'
+        !parent.id.typeAnnotation &&
+        created.parent.parent.parent.value.type !== 'ExportNamedDeclaration'
       ? limiterUses(ctx, created.parent, opts.rejects)
       : undefined
   if (!edits || edits.includes(undefined)) {
@@ -157,7 +159,8 @@ function useEdit(ctx: Context, use: ASTPath<Node>, rejects: boolean): Edit | und
   const member = use.parent
   const up = member.parent.value
   const called = up.type === 'CallExpression' && member.name === 'callee'
-  const property = nameOf(parent.property)
+  // Not computed: an identifier (a `#private` name has no `name` and matches nothing).
+  const property: string = parent.property.name
   if (property === 'concurrency' && isWrite(member)) {
     const statement = member.parent.parent
     if (up.operator !== '=' || statement.value.type !== 'ExpressionStatement') return undefined
@@ -171,7 +174,7 @@ function useEdit(ctx: Context, use: ASTPath<Node>, rejects: boolean): Edit | und
   if (property === 'concurrency' && !called) return () => {}
   if (property in RENAMES && !isWrite(member) && !called)
     return () => {
-      parent.property = j.identifier(RENAMES[property!]!)
+      parent.property = j.identifier(RENAMES[property]!)
     }
   if (property === 'clearQueue' && called && plainArguments(up, 0, 0))
     return () => {
@@ -210,7 +213,9 @@ function callEdit(ctx: Context, path: ASTPath<Node>): Edit | undefined {
 
 /** `fn` in callee position: an inline function (or anything unusual) gets parentheses. */
 const callee = (ctx: Context, fn: Node): Node =>
-  fn.type === 'Identifier' || fn.type === 'MemberExpression' ? fn : ctx.j.parenthesizedExpression(fn)
+  fn.type === 'Identifier' || fn.type === 'MemberExpression'
+    ? fn
+    : ctx.j.parenthesizedExpression(fn)
 
 /** `true` for `a`, `this`, `a.b.c` (no computed or optional member). */
 const isChain = (node: Node): boolean =>
@@ -293,7 +298,9 @@ function convertLimitFunction({ ctx, imports, binding }: PassInput, ref: ASTPath
   const id = declarator.value.type === 'VariableDeclarator' && declarator.value.id
   // A destructured result (`const { clearQueue } = limitFunction(…)`) has no equivalent.
   if (!opts || (id && id.type !== 'Identifier')) return false
-  const create = j.callExpression(j.identifier(imports.use('createLimiter', binding)), [opts.build()])
+  const create = j.callExpression(j.identifier(imports.use('createLimiter', binding)), [
+    opts.build(),
+  ])
   call.callee = j.memberExpression(create, j.identifier('wrap'))
   call.arguments = [args[0]]
   // The wrapped function has no `clearQueue`: a TODO at each use of it in this file.

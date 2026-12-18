@@ -311,6 +311,7 @@ repository-wide docs and tooling stay at the root:
 /                          # private workspace root: dev tooling, docs, CI, changesets
 ├─ docs/                   # spec.md, adr/, design/
 ├─ GLOSSARY.md, README.md  # README.md is the core's README, copied into the package at pack time
+├─ context7.json          # Context7 configuration: indexed docs and rules (ADR 46)
 ├─ tsconfig.base.json      # extended by every package's tsconfig.json
 ├─ vitest.config.ts        # test.projects: ['packages/*']; coverage config lives in each package
 ├─ scripts/

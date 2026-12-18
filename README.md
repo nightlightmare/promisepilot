@@ -34,13 +34,14 @@ if (res.ok) console.log(await res.json())
 > limit with a sliding window or a token bucket, priorities) with `mapLimit`, the timing helpers (`debounceAsync`, `throttleAsync`,
 > `latest`, `dedupe`), a circuit breaker (`createBreaker`), DataLoader-like batching (`batch`),
 > hedged requests (`hedge`, `hedged`), a wrapped `fetch` with ready-made policies (`promisepilot/fetch`), observers for logs and traces (`promisepilot/observe`),
-> a distributed rate limiter (`promisepilot/distributed`) and a manual clock for tests (`promisepilot/testing`).
+> a distributed rate limiter (`promisepilot/distributed`), a memoizer with TTL and stale-while-revalidate (`promisepilot/cache`)
+> and a manual clock for tests (`promisepilot/testing`).
 
 ## Why
 
-You probably have `p-retry`, `p-limit`, `p-queue`, `lodash.debounce`, a hand-written `sleep` and a `withTimeout` helper in the same project. They don't share cancellation semantics, some leave abort listeners behind on long-lived signals, a timeout usually doesn't cancel the work it gave up on, and a promise-unaware debounce lets a stale search response overwrite a fresh one. `promisepilot` replaces them with primitives that share one model:
+You probably have `p-retry`, `p-limit`, `p-queue`, `lodash.debounce`, a hand-written `sleep` and a `withTimeout` helper in the same project. They don't share cancellation semantics: some take a signal per call, some one per instance and some none at all, so one abort does not always reach a retry's backoff, the queued attempt and the running one ([Comparison](#comparison)); a timeout usually doesn't cancel the work it gave up on, and a promise-unaware debounce lets a stale search response overwrite a fresh one. `promisepilot` replaces them with primitives that share one model:
 
-- **`AbortSignal` everywhere.** Every function takes a `signal`; every wait (backoff, queue, timeout, sleep) stops immediately when it aborts, and every listener is removed when the operation settles.
+- **`AbortSignal` everywhere.** Retries, limiters, timeouts and `sleep` take a `signal` per call, and debounced and throttled functions hand `fn` one that aborts when its invocation is superseded or cancelled; every wait (backoff, queue, timeout, sleep) stops immediately when it aborts, and every listener is removed when the operation settles.
 - **Composable.** Wrappers return functions with the same signature.
 - **Predictable errors.** `AbortError`, `TimeoutError`, `RetryError` (with every attempt), `StopRetry` and `QueueClearedError`.
 - **Deterministic tests.** Time (`clock`) and randomness (`random`) are injectable.
@@ -346,6 +347,70 @@ const save = throttleAsync((doc: Doc, signal: AbortSignal) => api.save(doc, { si
 // Concurrent getUser('42') calls share one request; results are reused for 5 seconds.
 const getUser = dedupe((id: string) => api.getUser(id), { ttl: 5000 })
 ```
+
+## Caching async results
+
+`memoizeAsync` remembers what an async function returned, per key, with a time to live:
+
+```ts
+import { memoizeAsync } from 'promisepilot/cache'
+
+const getUser = memoizeAsync(
+  (id: string, signal: AbortSignal) => fetch(`/api/users/${id}`, { signal }).then((r) => r.json()),
+  { ttl: 60_000, maxKeys: 500 },
+)
+
+await getUser('42') // calls fetch
+await getUser('42') // within a minute: the remembered value, no call
+```
+
+Concurrent calls of a key share one call, and errors are never cached: every caller waiting for a
+failed call gets the error, and the next call tries again. The key is `JSON.stringify` of the
+arguments unless you pass `key: (...args) => anyMapKey`. At most `maxKeys` (default 1000) settled
+keys are kept, least recently used dropped first. Nothing runs on a timer: expired entries are
+dropped when the cache is used, so a cache holds no timer and never keeps a process alive.
+
+**Stale-while-revalidate.** With `staleWhileRevalidate`, a value that is older than `ttl` is still
+served, at once, for that many more ms, while one background call refreshes it:
+
+```ts
+const getConfig = memoizeAsync(loadConfig, { ttl: 10_000, staleWhileRevalidate: 50_000 })
+// 0-10 s after a load: fresh. 10-60 s: the old value at once, plus one refresh in the background.
+// After 60 s: expired, the caller waits for a new load.
+```
+
+A failed refresh is invisible (log it inside `loadConfig`, or wrap it in `retryable`); the stale
+value stays until it expires and the next stale call tries again.
+
+**Caller signals.** The memoized function takes `fn`'s arguments plus an optional `AbortSignal` of
+the caller's own: `getUser('42', signal)`. `fn` gets a shared signal of its own instead. A caller
+whose signal aborts rejects with `AbortError` at once; the shared call goes on for the others and
+is aborted only when every caller waiting for it has left (callers without a signal never leave).
+Because the memoized function keeps `fn`'s shape, `latest(getUser)` and
+`debounceAsync(getUser, 300)` pass their signals straight through. The signal is recognised with
+`instanceof AbortSignal` (a signal from another realm, such as an iframe, is an ordinary argument)
+and is never part of the key.
+
+**Invalidation.** `getUser.delete('42')` forgets a key and `getUser.clear()` forgets them all:
+callers already waiting still get the call in flight, its result is not stored, and the next call
+starts afresh. `getUser.status('42')` tells what a call would do (`'fresh'`, `'stale'`, `'pending'`
+for joining a call in flight, `undefined` for calling `fn`) without counting as use;
+`getUser.size` counts live entries.
+
+> **On a server, a memoized function at module scope is shared by every request.** Make sure the
+> key includes whatever separates users (a tenant or user id, an auth scope), or create the
+> memoized function per request, or one user's data will be served to another.
+
+A call of the memoized function from inside `fn` with the same key waits for itself and never
+settles, as with any memoizer.
+
+### `dedupe` or `memoizeAsync`?
+
+`dedupe` (in the root and `promisepilot/timing`, about 0.3 kB) joins concurrent calls and can reuse
+a result for a `ttl`, with one timer per cached result and no bound. `memoizeAsync`
+(`promisepilot/cache`, under 1 kB) adds caller signals, stale-while-revalidate, a bounded LRU,
+`delete`/`clear`/`status`, and no timers. Use `dedupe` to collapse bursts of identical calls; use
+`memoizeAsync` when results should be remembered.
 
 ## Circuit breaker
 
@@ -743,6 +808,55 @@ Calls with the same key that overlap share one call of `fn`. Errors are never ca
 | `ttl`   | `0`                    | Also reuse a successful result for `ttl` ms after it settled. `Infinity` keeps it forever (the cache then grows with every new key). |
 | `clock` | `defaultClock`         | Time source for `ttl`, for tests.                                                                                                    |
 
+### `promisepilot/cache`
+
+Exports `memoizeAsync`, `AbortError` and the `MemoizeOptions`, `MemoizedFn` and `CacheStatus`
+types. Not re-exported from `promisepilot`.
+
+#### `memoizeAsync(fn, opts?)`
+
+Calls `fn(...args, signal)` once per key and remembers successful results. `fn` may leave out the
+`signal` parameter (as with `debounceAsync`); a function with optional or rest parameters must
+declare it.
+
+| Option                 | Default                | Meaning                                                                                                    |
+| ---------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `key`                  | `JSON.stringify(args)` | `(...args) => unknown`: any `Map` key (compared with SameValueZero), so `(user) => user` keys by identity. |
+| `ttl`                  | `Infinity`             | How long a result is **fresh** after its call settled, ms.                                                 |
+| `staleWhileRevalidate` | `0`                    | How long after `ttl` a result is served **stale** while one background refresh runs, ms.                   |
+| `maxKeys`              | `1000`                 | Most settled keys kept (an integer ≥ 1 or `Infinity`); over it, least recently used are dropped.           |
+| `clock`                | `Date.now`             | Time source, for tests; only `now()` is used.                                                              |
+
+Invalid options throw `RangeError` (`Invalid ttl`, …) from `memoizeAsync()`. A call of the
+returned function (`MemoizedFn`), `(...args, signal?)`:
+
+- rejects with `AbortError` before anything else when `signal` is already aborted;
+- rejects with the error when the key cannot be computed (a throwing `key`, `JSON.stringify` of a
+  `bigint` or a cycle); it never throws synchronously;
+- with a **fresh** value, resolves with it; with a **stale** one, resolves with it at once and
+  starts one background refresh unless a call for the key is in flight; with a call in flight,
+  joins it; otherwise (missing or **expired**) calls `fn` with this caller's arguments;
+- counts as use of the key; so does the end of the key's call when the key keeps a value.
+
+Callers that wait for one call are its **waiters**. A waiter whose signal aborts rejects with
+`AbortError` at once (its listener removed); when no waiter is left, the call's signal aborts with
+the last waiter's `AbortError`, the key is released and the call's late result ignored. Callers
+without a signal and background refreshes never leave. Errors are never cached; a failed
+background refresh is swallowed and keeps the stale value until it expires. Settled keys over
+`maxKeys` are dropped least recently used first when a call settles; keys with a call in flight
+never are, so `size` may exceed `maxKeys` while calls are in flight. Expired keys are dropped on
+use, by a sweep at most once per `ttl + staleWhileRevalidate` ms, and by `size`. `this` is not
+forwarded. Members:
+
+- `delete(...args)`: forgets the key's value and call in flight; waiters still get that call's
+  result, which is not stored. A background refresh nobody waits for is aborted with `AbortError`.
+- `clear()`: `delete` for every key.
+- `status(...args)`: `'fresh'`, `'stale'` (also while its refresh runs), `'pending'` (a call would
+  join the call in flight) or `undefined` (a call would call `fn`). Touches nothing.
+- `size`: number of live entries (fresh, stale, in flight).
+
+A trailing `AbortSignal` passed to `delete` or `status` is ignored, like in a call.
+
 ### `promisepilot/breaker`
 
 Exports `createBreaker`, `BreakerOpenError`, `AbortError` and the `Breaker`, `BreakerOptions` and `BreakerState` types.
@@ -1010,7 +1124,7 @@ The clock yields to the real event loop (`setImmediate`, or `setTimeout(0)` wher
 npx @promisepilot/migrate src
 ```
 
-[`@promisepilot/migrate`](https://github.com/nightlightmare/promisepilot/tree/main/packages/migrate#readme) is a codemod (on jscodeshift) that rewrites `p-debounce` and `p-throttle` code to promisepilot; `p-retry` and `p-limit` follow. It rewrites a construct only when the result behaves the same, writes old defaults out explicitly, and leaves everything else as it was with a `// TODO(promisepilot-migrate): …` comment, so nothing changes behaviour silently. Commit first (it refuses to write to a dirty git tree), try `--dry`, then install `promisepilot`, run your formatter and resolve the TODOs its summary lists.
+[`@promisepilot/migrate`](https://github.com/nightlightmare/promisepilot/tree/main/packages/migrate#readme) is a codemod (on jscodeshift) that rewrites `p-debounce` code to promisepilot; `p-retry`, `p-limit` and `p-throttle` follow. It rewrites a construct only when the result behaves the same, writes old defaults out explicitly, and leaves everything else as it was with a `// TODO(promisepilot-migrate): …` comment, so nothing changes behaviour silently. Commit first (it refuses to write to a dirty git tree), try `--dry`, then install `promisepilot`, run your formatter and resolve the TODOs its summary lists.
 
 promisepilot is an independent library, not a fork or a drop-in replacement of the packages below. Its functions cover the same jobs with different defaults and a shared cancellation model, so moving over is mostly mechanical but worth a look at the notes.
 
@@ -1123,6 +1237,50 @@ const search = debounceAsync(
 - Unlike `p-debounce`, a newer invocation aborts the one still running, so a slow stale response can't resolve your callers. Take the `signal` as the last parameter and pass it on to really cancel the request; a function that doesn't need it can leave it out.
 - `pDebounce.promise(fn)` (share the running call) → `dedupe(fn, { key: () => '' })`.
 - `p-throttle` queues every call and limits how many start per interval; that is a rate limit, so use `createLimiter({ rate: { limit, interval } }).wrap(fn)`. `throttleAsync` is different: calls inside the interval are merged into one trailing invocation and share its result. `throttled.abort()` → `limiter.clear()`.
+
+## Comparison
+
+How promisepilot and the libraries it replaces handle size, cancellation, listener leaks and
+composition, measured by a script in this repository on every CI run (ADR 42). Each cell is a
+measurement; the scenarios are in
+[`packages/promisepilot/bench/compare/`](./packages/promisepilot/bench/compare/).
+
+<!-- comparison:start -->
+<!-- Generated by `pnpm --filter promisepilot compare --write` (packages/promisepilot/bench/compare/); do not edit by hand. -->
+
+| Job         | Library                               |                      Size | `AbortSignal` | Abort while waiting | Listeners left | Composition |
+| ----------- | ------------------------------------- | ------------------------: | ------------- | :-----------------: | -------------: | :---------: |
+| Retry       | promisepilot `retry`                  |                   1.21 kB | per call      |          ✓          |              0 |             |
+| Retry       | `p-retry`                             |                   1.76 kB | per call      |          ✓          |              0 |             |
+| Concurrency | promisepilot `createLimiter`          |                   1.25 kB | per call      |          ✓          |              0 |     3/3     |
+| Concurrency | `p-limit`                             |                   0.80 kB | no¹           |          —          |              — |     2/3     |
+| Concurrency | `p-queue`                             |                   3.40 kB | per call      |          ✓          |              0 |     3/3     |
+| Concurrency | `bottleneck`                          | 14.61 kB (light: 6.95 kB) | no²           |          —          |              — |     1/3     |
+| Rate limit  | promisepilot `createLimiter` (`rate`) |                   1.25 kB | per call      |          ✓          |              0 |             |
+| Rate limit  | `p-throttle`                          |                   1.42 kB | per instance³ |          ✗          |              1 |             |
+| Rate limit  | `bottleneck`                          | 14.61 kB (light: 6.95 kB) | no²           |          —          |              — |             |
+| Debounce    | promisepilot `debounceAsync`          |                   0.78 kB | no⁴           |          —          |              — |             |
+| Debounce    | `p-debounce`                          |                   0.59 kB | per instance⁵ |          ✗          |              0 |             |
+
+- **Size**: min+gzip of the typical import, bundled by `size-limit`.
+- **`AbortSignal`**: whether a call takes a signal, or only the function or queue it goes through.
+- **Abort while waiting**: an abort during a queue, rate-limit, backoff or debounce wait rejects before the wait ends, the task never runs, and the next task still runs.
+- **Listeners left**: `abort` listeners left on one long-lived signal after 10 000 operations.
+- **Composition** (concurrency rows): retry around a limited call of the same family; how many of the backoff, the queued attempt and the running attempt one outer abort stops.
+- **—**: no signal for the operation.
+
+¹ `p-limit` takes no signal; `limit.clearQueue()` drops every queued task.
+
+² `bottleneck` takes no signal; `limiter.stop()` drops every waiting job of the limiter, and a job `expiration` fails a job that runs too long.
+
+³ `p-throttle` takes one signal per throttle: aborting it rejects every pending call of every function it throttles. It adds one `abort` listener per signal and removes it when the signal aborts or the throttled functions are garbage-collected.
+
+⁴ `debounceAsync` takes no caller signal: `debounced.cancel()` rejects every waiting caller, and `fn` gets a signal that aborts when its invocation is superseded or cancelled.
+
+⁵ `p-debounce` takes one signal per debounced function: aborting it rejects every waiting call, and every later call rejects at once.
+
+Node 24; `bottleneck` 2.19.5, `p-debounce` 6.0.0, `p-limit` 7.3.3, `p-queue` 10.0.0, `p-retry` 9.0.0, `p-throttle` 8.1.1; promisepilot from this commit's build. Method and details: [docs/benchmarks.md](./docs/benchmarks.md#comparison).
+<!-- comparison:end -->
 
 ## Benchmarks
 

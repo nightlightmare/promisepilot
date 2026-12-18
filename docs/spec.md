@@ -387,7 +387,7 @@ packages/promisepilot/
 - **Clock injection** allows testing without global fake timers and gives users the same tool.
 - **No Node APIs:** works in the browser, Deno, Bun, Workers. (`@promisepilot/migrate` is a Node
   command-line tool, not a library, and is the one exception; ADR 41.)
-- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.25 kB (1.2 kB until ADR 25; ≤ 1.5 kB with `tokenBucket`, ≤ 1.6 kB with `aimd`), `createKeyedLimiter` ≤ 1.6 kB (with `createLimiter`), `createBreaker` ≤ 0.8 kB, `batch` ≤ 0.85 kB, `hedge` ≤ 0.7 kB, `hedged` ≤ 0.8 kB (stage-2 budgets: §10). The stage-3 subpaths `./observe`, `./fetch` and `./distributed` and the stage-4 subpath `./cache` are not re-exported from the root and have their own budgets (§10, ADR 30, ADR 40); scoped packages have theirs, measured with their peers external except the core code they import. A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
+- **Size budget** (min+gzip): the whole package ≤ 6.5 kB (was 3.5 kB, raised to 4.5 kB in ADR 8 and to 6.5 kB for stage 2 in ADR 15); `retry` ≤ 1.2 kB, `createLimiter` ≤ 1.25 kB (1.2 kB until ADR 25; ≤ 1.5 kB with `tokenBucket`, ≤ 1.6 kB with `aimd`), `createKeyedLimiter` ≤ 1.6 kB (with `createLimiter`), `createBreaker` ≤ 0.8 kB, `batch` ≤ 0.85 kB, `hedge` ≤ 0.7 kB, `hedged` ≤ 0.8 kB (stage-2 budgets: §10). The stage-3 subpaths `./observe`, `./fetch` and `./distributed` and the stage-4 subpath `./cache` are not re-exported from the root and have their own budgets (§10, ADR 30, ADR 40, ADR 43); scoped packages have theirs, measured with their peers external except the core code they import. A module budget applies to the typical import (for example, `import { retry } from 'promisepilot/retry'`); a subpath imported as a whole (with `retryOn`, `mapLimit`, error classes) has its own separate limit in `size-limit`.
 
 ## 6. Test plan
 
@@ -979,9 +979,10 @@ per package, spec/ADR/glossary/README/changeset updates). Not in this stage: the
 debounce returns stale results" and its demo (outside the workspace), and codemod transforms for
 `p-queue`, `p-map`, `p-timeout` and `delay`.
 
-#### Cache (`promisepilot/cache`)
+#### Cache (`promisepilot/cache`, implemented)
 
-API in §4 (ADR 39, ADR 40). Not re-exported from the root.
+API in §4 (ADR 39, ADR 40; details settled in implementation and the measured budgets: ADR 43).
+Not re-exported from the root.
 
 - `memoizeAsync(fn, opts)`: `fn` gets a shared signal as its last argument (ADR 12's overloads);
   the memoized function takes `fn`'s arguments and an optional trailing caller signal, recognised
@@ -997,8 +998,9 @@ API in §4 (ADR 39, ADR 40). Not re-exported from the root.
   background refreshes never leave. An already aborted signal rejects before anything else.
 - Errors are never cached: every waiter rejects, the key is released. A failed background
   refresh is swallowed and the stale value stays until its own expiry.
-- `maxKeys` (default 1000): settled entries are dropped LRU first; entries in flight never are,
-  so `size` may exceed it. Calls count as use; `status`, `delete` and `size` do not.
+- `maxKeys` (default 1000): when a call settles, settled entries over it are dropped LRU first;
+  entries in flight never are, so `size` may exceed it, but settled entries never do (ADR 43).
+  Calls, and the end of a key's call, count as use; `status`, `delete` and `size` do not.
 - No timers: expiry is checked on use, plus a sweep at most once per `ttl +
   staleWhileRevalidate` ms; only `clock.now()` is used.
 - `delete(...args)` and `clear()` forget keys: waiters still get a call in flight, its result is
@@ -1012,8 +1014,9 @@ API in §4 (ADR 39, ADR 40). Not re-exported from the root.
   an operation with source `cache` whose `start` carries `promisepilot.cache.result` (`hit`,
   `stale`, `join`, `miss`, from `status` before the call), then one `finish`; background
   refreshes are not reported.
-- Budgets: `memoizeAsync()` ≤ 0.9 kB, `./cache` whole ≤ 0.95 kB, `observeMemoized()` ≤ 0.85 kB,
-  `./observe` whole ≤ 2.85 kB (was 2.65 kB); the root budget is unchanged.
+- Budgets: `memoizeAsync()` ≤ 0.95 kB (measured 0.95 kB; 0.9 kB in ADR 40), `./cache` whole
+  ≤ 1.0 kB (0.98 kB; was 0.95 kB), raised in ADR 43 after compaction; `observeMemoized()`
+  ≤ 0.85 kB, `./observe` whole ≤ 2.85 kB (was 2.65 kB); the root budget is unchanged.
 - Compared with `p-memoize` 9: the same "rejections never cached" and concurrent sharing; a
   different default key; `clear` and `delete` as methods; no pluggable or async storage,
   `shouldCache` or decorator in `0.3.0` (addable later); added TTL, stale-while-revalidate,
@@ -1023,8 +1026,8 @@ API in §4 (ADR 39, ADR 40). Not re-exported from the root.
 
 ADR 41. `npx @promisepilot/migrate [paths…]` (bin `promisepilot-migrate`, `packages/migrate`)
 rewrites `p-retry`, `p-limit`, `p-throttle` and `p-debounce` usage. **The package (CLI, shared
-transform machinery) and the `p-debounce` and `p-throttle` passes are implemented; the `p-retry`
-and `p-limit` passes are not yet** (files that load only those are skipped).
+transform machinery) and the `p-debounce` pass are implemented; the `p-retry`, `p-limit` and
+`p-throttle` passes are not yet** (files that load only those are skipped).
 
 - **Exact or TODO**: a construct is rewritten only when the result behaves the same; otherwise it
   stays with `// TODO(promisepilot-migrate): <reason and fix>` on its statement. A limiter or
@@ -1039,9 +1042,7 @@ and `p-limit` passes are not yet** (files that load only those are skipped).
   `pending`, `pendingCount` → `size`, `clearQueue()` → `clear()`, `concurrency = n` →
   `setConcurrency(n)`, `limit.map` → `Promise.all(Array.from(items, …limit.run…))`,
   `limitFunction` → `createLimiter(…).wrap`; `pThrottle({ limit, interval })` →
-  `createLimiter({ rate: { limit, interval } })` with `throttle(fn)` → `throttle.wrap(fn)` (one
-  limiter shared by every function the throttle wraps; `strict` dropped, the window note in the
-  summary);
+  `createLimiter({ rate: { limit, interval } })` with `throttle(fn)` → `throttle.wrap(fn)`;
   `pDebounce` → `debounceAsync` (`before: true` → `leading: true, trailing: false`),
   `pDebounce.promise(fn)` → `dedupe(fn, { key: () => '' })`. Options without an equivalent
   (`onFailedAttempt`, `shouldConsumeRetry`, `unref`, `signal` of p-throttle/p-debounce,
@@ -1066,14 +1067,16 @@ and `p-limit` passes are not yet** (files that load only those are skipped).
   smoke test of the built bin. Released by `scripts/release.mjs` from `0.0.0` with a minor
   changeset. `Needs: maintainer`: publish `0.0.0` by hand and add the trusted publisher.
 
-#### Comparison with p-* and bottleneck
+#### Comparison with p-* and bottleneck (implemented)
 
 ADR 42, §6.5. `bench/run.mjs` adds `bottleneck` to the limiter throughput suites (results by hand
 in `docs/benchmarks.md`). `bench/compare.mjs` generates the README table (one row per job and
 library: size, `AbortSignal`, abort while waiting, listeners left, composition) and the detailed
 tables in `docs/benchmarks.md` between `<!-- comparison:start -->`/`<!-- comparison:end -->`
 markers; CI fails when they are stale. Only measured cells; README prose claims nothing the table
-does not show.
+does not show. **The comparison is implemented** (`pnpm --filter promisepilot compare`, CI's
+`check` job runs `--check`); the `p-memoize` row follows `promisepilot/cache`, and the bottleneck
+throughput case is a separate slice.
 
 ### Metrics
 

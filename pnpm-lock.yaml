@@ -84,6 +84,12 @@ importers:
 
   packages/promisepilot:
     devDependencies:
+      bottleneck:
+        specifier: ^2.19.5
+        version: 2.19.5
+      p-debounce:
+        specifier: ^6.0.0
+        version: 6.0.0
       p-limit:
         specifier: ^7.3.3
         version: 7.3.3
@@ -93,6 +99,9 @@ importers:
       p-retry:
         specifier: ^9.0.0
         version: 9.0.0
+      p-throttle:
+        specifier: ^8.1.1
+        version: 8.1.1
       tinybench:
         specifier: ^6.2.5
         version: 6.2.5
@@ -1237,6 +1246,9 @@ packages:
     resolution: {integrity: sha512-PLpJYAY52EQ4M5wQLvf3P4xUN5YkMKgvSj4blxNwUphH7AqgHzXSscLg1xGVHJp0Q7bWAONvTQ8NjUo3R5ERIw==}
     engines: {node: '>=6.0.0'}
     hasBin: true
+
+  bottleneck@2.19.5:
+    resolution: {integrity: sha512-VHiNCbI1lKdl44tGrhNfU3lup0Tj/ZBMJB5/2ZbNXRCPuRCO7ed2mgcK4r17y+KB2EfuYuRaVlwNbAeaWGSpbw==}
 
   browserslist@4.29.6:
     resolution: {integrity: sha512-CmVVIQ3RVc5HxYEc9X84GvxK/C8C1wH8TlKAiO7uTxF8PDwt7r8t9Qk3J9NkMOVzX5O/HbLv3yzxZg9HPrnI9w==}
@@ -3121,6 +3133,8 @@ snapshots:
       js-tokens: 10.0.0
 
   baseline-browser-mapping@2.11.44: {}
+
+  bottleneck@2.19.5: {}
 
   browserslist@4.29.6:
     dependencies:

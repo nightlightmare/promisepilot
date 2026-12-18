@@ -81,7 +81,7 @@ function checkAnchor(file, id, root) {
 }
 
 const highlighter = await createHighlighter({
-  themes: ['github-light', 'github-dark'],
+  themes: ['github-light', 'github-dark-default'],
   langs: ['ts', 'tsx', 'js', 'json', 'sh', 'md', 'diff'],
 })
 
@@ -106,7 +106,7 @@ export function render(markdown) {
         const language = highlighter.getLoadedLanguages().includes(lang ?? '') ? lang : 'text'
         return highlighter.codeToHtml(text, {
           lang: language,
-          themes: { light: 'github-light', dark: 'github-dark' },
+          themes: { light: 'github-light', dark: 'github-dark-default' },
         })
       },
       table(token) {

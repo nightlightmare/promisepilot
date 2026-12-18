@@ -121,7 +121,7 @@ describe('render', () => {
     )
     expect(html).toContain('<h2 id="promisepilotretry"><code>promisepilot/retry</code></h2>')
     expect(html).toContain('<h2 id="usage-1">Usage</h2>')
-    expect(html).toContain('class="shiki shiki-themes github-light github-dark"')
+    expect(html).toContain('class="shiki shiki-themes github-light github-dark-default"')
     expect(html).toMatch(/<div class="table" tabindex="0"><table>/)
   })
 

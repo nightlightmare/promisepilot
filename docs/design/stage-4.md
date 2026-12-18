@@ -44,7 +44,8 @@ repository at `ec3644c`.
 - **`p-throttle` 8**: `pThrottle({ limit, interval, strict, signal, onDelay, weight })` returns
   `throttle(fn)`; one throttle instance shares one budget across every function it wraps; the
   throttled function has `isEnabled` and `queueSize`. The default algorithm uses fixed windows;
-  `strict: true` is a sliding window.
+  `strict: true` is a sliding window that also spaces queued calls `interval / limit` apart
+  once full (found in issue #57).
 - **`p-debounce` 6**: `pDebounce(fn, wait, { before, signal })` (every call in a burst resolves
   with the result of the one invocation; `before: true` invokes on the leading edge and has no
   trailing call) and `pDebounce.promise(fn, { after })`.
@@ -572,6 +573,13 @@ repository at `ec3644c`.
 
 - Why: one `pThrottle()` instance shares its budget across functions, and one limiter shared
   through `.wrap` does exactly that.
+- Implementation (issue #57, ADR 41 amendment): `strict: true` equals the sliding window only up
+  to a burst of `limit + 1` calls; beyond that strict `p-throttle` also spaces queued calls
+  `interval / limit` apart, so the rewrite may start them sooner (never more than `limit` per
+  `interval`). The conversion stays, with the difference in the summary note. A literal `limit`
+  that is not an integer ≥ 1 or a literal `interval` that is not > 0 (accepted by `p-throttle`,
+  a `RangeError` in `createLimiter`) keeps the throttle with a TODO; an inline `function` that
+  reads `this` is converted with a TODO.
 
 ### Q49. How is `p-debounce` mapped?
 

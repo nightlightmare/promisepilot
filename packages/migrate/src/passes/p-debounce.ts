@@ -1,5 +1,5 @@
 import type { ASTPath } from 'jscodeshift'
-import { literalValue, nameOf, propertyKey, type Node } from '../lib/ast'
+import { literalValue, nameOf, plainArguments, propertyKey, type Node } from '../lib/ast'
 import { addTodo, parseExpression, readsThisOrArguments, type Context } from '../lib/context'
 import type { Pass, PassInput } from './pass'
 
@@ -44,18 +44,6 @@ function options(node: Node, allowed: readonly string[]): Map<string, Node> | un
 /** A boolean option's literal value (`false` when missing), anything else for an expression. */
 const flag = (opts: Map<string, Node>, key: string): unknown =>
   opts.has(key) ? literalValue(opts.get(key).value) : false
-
-/** A call's arguments when it has `min`…`max` of them, no spread and no type arguments. */
-function plainArguments(call: Node, min: number, max: number): Node[] | undefined {
-  const args: Node[] = call.arguments
-  const plain =
-    args.length >= min &&
-    args.length <= max &&
-    !args.some((a) => a.type === 'SpreadElement') &&
-    !call.typeParameters &&
-    !call.typeArguments
-  return plain ? args : undefined
-}
 
 /** `pDebounce(fn, wait, options?)` with `ref` as the callee. */
 function convertCall({ ctx, imports, binding }: PassInput, ref: ASTPath): boolean {

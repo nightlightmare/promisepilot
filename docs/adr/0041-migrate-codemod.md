@@ -116,3 +116,33 @@ Found while building the `p-retry` pass; each keeps the "exact or TODO" intent o
   indentation (relative to the line it starts on) and its trailing comma; any other stays on one
   line. The transform prints with `wrapColumn: Infinity` so recast never breaks a long rewritten
   line on its own.
+
+## Amendment: the `p-throttle` pass (issue #57, 2026-12-18)
+
+Found while building the `p-throttle` pass (design Q48); each keeps the decision's intent.
+
+- **`strict: true` is not quite the sliding window.** Q48 drops `strict` because promisepilot's
+  window "is always sliding (= `strict: true`)". That holds for bursts of up to `limit + 1` calls
+  (the behaviour test compares start times against the real `p-throttle` 8.1.1); in a longer
+  burst strict `p-throttle` also starts each queued call at least `interval / limit` after the
+  previous one, while the sliding window starts it as soon as fewer than `limit` calls started in
+  the last `interval`. Options: (a) convert, and say so in the summary; (b) keep every strict
+  throttle with a TODO; (c) emulate the spacing. **Adopted: (a).** The rewrite never starts a call
+  later than `p-throttle` and never more than `limit` calls in any `interval` (a property test
+  checks both), which is the guarantee a rate limit is used for; non-strict `p-throttle` (the
+  default) already differs more (fixed windows allow up to `2 × limit` around a boundary) and
+  Q48 converts it with a note; (b) would leave nearly every throttle unconverted; (c) has no
+  promisepilot equivalent. The summary note states both window differences.
+- **Values `createLimiter` rejects.** `p-throttle` accepts `limit: 0`, a fractional `limit` and
+  `interval: 0`; `createLimiter` throws a `RangeError` for them. A throttle whose `limit` or
+  `interval` is such a number literal is kept with a `throttle-range` TODO; values that are not
+  literals cannot be checked and are covered by the summary note.
+- **`this`.** `p-throttle` calls `fn` with the caller's `this`; `.wrap` does not. An inline
+  `function` expression that reads its own `this` is converted with a `throttle-this` TODO (the
+  rewrite is still valid code, and the fix is local); a reference cannot be checked and is
+  covered by the summary note, as for every wrapped function a method call would reach.
+- **Escaping throttles.** "The throttle binding used any other way" covers a throttle that is
+  exported, passed as a value, bound with `let` or destructuring, or called with other than one
+  plain argument; it is kept with a `throttle-escapes` TODO on its `pThrottle(…)` call.
+  `.isEnabled`, `.queueSize` and `.abort` are found on a `const` throttled function, exported or
+  not.

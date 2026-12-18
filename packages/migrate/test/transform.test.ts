@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, test } from 'vitest'
 import { parserFor } from '../src/lib/context'
-import { findTodos, todoText } from '../src/lib/todo'
+import { findTodos, TODO_MESSAGES, todoText } from '../src/lib/todo'
 import type { FileRecord } from '../src/transform'
 import { run } from './helpers'
 
@@ -173,4 +173,12 @@ describe('promisepilot imports', () => {
       'const { dedupe } = require("promisepilot");\nmodule.exports = dedupe(f, { key: () => "" });\n',
     )
   })
+})
+
+test('the package README documents every TODO kind with its exact message', () => {
+  const readme = readFileSync(join(import.meta.dirname, '../README.md'), 'utf8')
+  const rows = new Map(
+    [...readme.matchAll(/^\| `([\w-]+)` +\| (.+?) +\|/gm)].map((m) => [m[1], m[2]]),
+  )
+  for (const [kind, message] of Object.entries(TODO_MESSAGES)) expect(rows.get(kind)).toBe(message)
 })

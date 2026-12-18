@@ -57,6 +57,7 @@
     "@types/node": "^26.6.12",
     "p-debounce": "^6.0.0",
     "p-retry": "^9.0.0",
+    "p-throttle": "^8.1.1",
     "promisepilot": "workspace:*"
   },
   "engines": {

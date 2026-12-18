@@ -42,3 +42,15 @@ export const requireSource = (node: Node): string | undefined =>
   node.arguments.length === 1
     ? stringOf(node.arguments[0])
     : undefined
+
+/** A call's arguments when it has `min`…`max` of them, no spread and no type arguments. */
+export function plainArguments(call: Node, min: number, max: number): Node[] | undefined {
+  const args: Node[] = call.arguments
+  const plain =
+    args.length >= min &&
+    args.length <= max &&
+    !args.some((a) => a.type === 'SpreadElement') &&
+    !call.typeParameters &&
+    !call.typeArguments
+  return plain ? args : undefined
+}

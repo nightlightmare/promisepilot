@@ -50,6 +50,18 @@
     "test/fixtures/p-retry/randomize.output.ts",
     "test/fixtures/p-retry/require-destructured.output.cjs",
     "test/fixtures/p-retry/should-retry-other.output.js",
-    "test/fixtures/p-retry/type-only.output.ts"
+    "test/fixtures/p-retry/type-only.output.ts",
+    "test/fixtures/p-throttle/escapes.output.js",
+    "test/fixtures/p-throttle/escapes.output.ts",
+    "test/fixtures/p-throttle/merge-existing.output.ts",
+    "test/fixtures/p-throttle/named-import.output.js",
+    "test/fixtures/p-throttle/on-delay-weight.output.js",
+    "test/fixtures/p-throttle/options-not-literal.output.js",
+    "test/fixtures/p-throttle/other-use.output.js",
+    "test/fixtures/p-throttle/properties-cjs.output.js",
+    "test/fixtures/p-throttle/properties.output.ts",
+    "test/fixtures/p-throttle/range.output.js",
+    "test/fixtures/p-throttle/signal.output.ts",
+    "test/fixtures/p-throttle/this-function.output.js"
   ]
 }

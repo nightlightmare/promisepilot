@@ -1,6 +1,7 @@
 # Benchmarks
 
-Spec §6.5: limiter throughput against `p-limit` and `p-queue` on 100 000 micro-tasks, and the
+Spec §6.5: limiter throughput against `p-limit`, `p-queue` and `bottleneck` on 100 000
+micro-tasks, and the
 overhead of `retry` without errors against a direct call. Goal: no more overhead than `p-queue`.
 
 Run them with `pnpm --filter promisepilot bench` (builds `dist`, then runs
@@ -10,13 +11,67 @@ Every library used here is a devDependency. Numbers depend on the machine; compa
 one run, not across runs.
 
 - **Limiter:** each iteration creates a limiter and pushes 100 000 tasks `async () => 1` through it,
-  then awaits all of them. Lower is better.
+  then awaits all of them. Lower is better. `bottleneck` runs as
+  `new Bottleneck({ maxConcurrent })` with `limiter.schedule(fn)`.
+- **bottleneck's sample count:** one bottleneck iteration takes minutes, far longer than the default
+  `BENCH_TIME` of 2 s, and tinybench's minimum of 64 samples would take days. Rather than give it
+  fewer tasks, its case keeps the 100 000 tasks and runs in its own bench with a fixed number of
+  samples and no warmup: `BENCH_SLOW_ITERATIONS=<n>` (default 2). With two samples its "±" is
+  wide; a full run takes about half an hour.
 - **Retry:** each iteration makes 10 000 sequential calls of `async () => 1`, directly, through
   `retry(fn)` and through `pRetry(fn)`, all with default options. Lower is better.
 
+## Results (stage 4, with bottleneck)
+
+Node v24.23.0, linux/x64, p-limit 7.3.3, p-queue 10.0.0, bottleneck 2.19.5, p-retry 9.0.0,
+tinybench 6.2.5. One `pnpm --filter promisepilot bench` run on a shared machine that was busy with
+other jobs (load average 4–7 on 16 cores), so every row is slower and noisier than in the v0.4
+run below; compare rows within this run only. A first run under heavier load (average 10–14) was
+discarded.
+
+### 100k micro-tasks, concurrency 1
+
+| Library                    | ms / iteration |      ± | Samples |
+| -------------------------- | -------------: | -----: | ------: |
+| promisepilot createLimiter |          524.2 | 28.5 % |      64 |
+| p-limit                    |          532.7 | 40.4 % |      64 |
+| p-queue                    |         2324.3 | 48.5 % |      64 |
+| bottleneck                 |       408441.4 | 97.3 % |       2 |
+
+### 100k micro-tasks, concurrency 16
+
+| Library                    | ms / iteration |      ± | Samples |
+| -------------------------- | -------------: | -----: | ------: |
+| promisepilot createLimiter |          245.1 |  9.0 % |      64 |
+| p-limit                    |          341.2 | 25.9 % |      64 |
+| p-queue                    |          568.9 |  6.1 % |      64 |
+| bottleneck                 |       301266.9 | 48.0 % |       2 |
+
+### 10k successful calls, one at a time
+
+| Library            | ms / iteration |     ± | Samples |
+| ------------------ | -------------: | ----: | ------: |
+| direct call        |            1.0 | 1.0 % |    2019 |
+| promisepilot retry |            5.8 | 2.1 % |     343 |
+| p-retry            |            6.0 | 2.6 % |     336 |
+
+### Reading
+
+- **bottleneck** takes about 4.1 ms per task at concurrency 1 and 3.0 ms at concurrency 16
+  (408 s and 301 s per 100 000 tasks), roughly 800× and 1 200× the limiter's time in the same run.
+  Its local datastore yields with `setTimeout(0)` on every call and each job is started from its
+  own `setTimeout`, so a task costs milliseconds rather than microseconds; per-task time also grows
+  with the queue length (a manual check on the same machine took about 8 s for 1 000 tasks and
+  185 s for 20 000 at concurrency 1). For queues of thousands of cheap tasks that overhead
+  dominates; for a few slow requests per second, the job bottleneck is usually chosen for, it
+  hardly matters.
+- The order of the other rows matches the v0.4 run: the limiter is as fast as `p-limit` or faster
+  and 2–4× faster than `p-queue`, and `retry` adds about 0.5 µs to a successful call, the same
+  as `p-retry`.
+
 ## Results (v0.4)
 
-Node v24.23.0, linux/x64, p-limit 7.3.3, p-queue 10.0.0, p-retry 9.0.0.
+Node v24.23.0, linux/x64, p-limit 7.3.3, p-queue 10.0.0, p-retry 9.0.0. Kept as history.
 
 ### 100k micro-tasks, concurrency 1
 
@@ -42,7 +97,7 @@ Node v24.23.0, linux/x64, p-limit 7.3.3, p-queue 10.0.0, p-retry 9.0.0.
 | promisepilot retry |            8.2 | 3.4 % |     244 |
 | p-retry            |            6.9 | 2.9 % |     291 |
 
-## Reading
+### Reading (v0.4)
 
 - The limiter handles a task in about 1.6–1.8 µs, as fast as `p-limit` and about 2.5× faster than
   `p-queue`, while also supporting priorities, rate limits and per-task signals.

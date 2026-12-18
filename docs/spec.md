@@ -1087,7 +1087,8 @@ markers; CI fails when they are stale. Only measured cells; README prose claims 
 does not show. **The comparison is implemented** (`pnpm --filter promisepilot compare`, CI's
 `check` job runs `--check`), including the `p-memoize` row (issue #61: a caller that aborts while
 sharing a call, listeners on a long-lived signal, and `latest(memoizeAsync(fn))` as its
-composition); the bottleneck throughput case is a separate slice.
+composition). **The bottleneck throughput case is implemented** too: it runs with a fixed sample
+count because one iteration takes minutes (ADR 42).
 
 ### Metrics
 

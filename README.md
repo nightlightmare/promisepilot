@@ -1284,7 +1284,7 @@ Node 24; `bottleneck` 2.19.5, `p-debounce` 6.0.0, `p-limit` 7.3.3, `p-queue` 10.
 
 ## Benchmarks
 
-On 100 000 micro-tasks the limiter is as fast as `p-limit` and about 2.5× faster than `p-queue`; a successful `retry` call adds about 0.7 µs. Numbers and method: [docs/benchmarks.md](./docs/benchmarks.md). Run them with `pnpm --filter promisepilot bench` (the core lives in `packages/promisepilot` of a pnpm workspace).
+On 100 000 micro-tasks the limiter is as fast as `p-limit` and 2–4× faster than `p-queue`; `bottleneck` took 3–4 ms per task in the same run (300–410 s per 100 000), about 1 000× the limiter's time. A successful `retry` call adds about 0.5 µs. Numbers and method: [docs/benchmarks.md](./docs/benchmarks.md). Run them with `pnpm --filter promisepilot bench` (the core lives in `packages/promisepilot` of a pnpm workspace).
 
 ## License
 

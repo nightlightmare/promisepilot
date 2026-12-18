@@ -107,6 +107,8 @@ jobs:
           node packages/otel/scripts/smoke.mjs
           node packages/redis/scripts/smoke.mjs
           node packages/react/scripts/smoke.mjs
+          node packages/migrate/scripts/smoke.mjs
+      # @promisepilot/migrate is a Node CLI (ADR 41): no Bun or Deno legs.
       - if: matrix.runtime == 'bun'
         uses: oven-sh/setup-bun@v2
       - if: matrix.runtime == 'bun'

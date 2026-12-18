@@ -49,3 +49,33 @@ silent behaviour change; the cost is noisier output (explicit old defaults) and 
 unusual code. `npx @promisepilot/migrate` downloads jscodeshift and Babel (tens of MB) once. A
 jscodeshift major that moves `src/Runner` needs a CLI change; the dependency range is pinned to
 one major.
+
+## Amendment: implementation details (issue #54, 2026-12-15)
+
+Found while building the package and the `p-debounce` pass; each keeps the decision's intent.
+
+- **Summary data.** jscodeshift 17's worker forwards `api.stats` only in `--dry` runs and prints
+  `api.report` lines itself, so neither reaches the CLI in a writing run. The transform still
+  reports every TODO through `api.report` and counts it through `api.stats` (for the raw
+  jscodeshift CLI), and in addition appends one JSON line per processed file (TODOs with their
+  output line, libraries converted, source packages still loaded) to a file the CLI passes as the
+  `promisepilotLog` option. The summary lists every TODO present in the processed files (also
+  ones kept from an earlier run), in message-table order with sorted places.
+- **`--print` implies `--dry`.** jscodeshift's `--print` alone also writes files, which would
+  bypass the git guard (design Q54 exempts `--print`).
+- **`.gitignore`.** The runner throws when `gitignore: true` and the working directory has no
+  `.gitignore`; the CLI passes it only when the file exists.
+- **Output layout** (extends design Q56). New code is parsed from text with the file's parser and
+  inserted (recast then prints it as written), so `{ leading: true, trailing: false }`, `{ key: ()
+  => '' }` and a destructured `require` stay on one line; a file in which no line ends with `;`
+  gets no semicolons from the reprint.
+- **Source forms.** `const x = require('p-debounce').default` is recognised like `const x =
+  require('p-debounce')`. A `function` expression that reads `this` or `arguments` (or declares a
+  `this` parameter) is not an "inline function with fixed parameters": it is converted with the
+  `debounce-fn-signal` TODO.
+- **Removal advice.** The summary suggests removing a package from `package.json` only after a run
+  in which no file failed (a failed file may still import it).
+- **Transform module.** `dist/transform.cjs` sets `exports.default` (not `module.exports`), so its
+  `export default` types are correct under `attw`; jscodeshift unwraps `.default`.
+- **Release dry run.** `scripts/release.mjs --dry-run` now also prints a "skipped" line for each
+  package still at `0.0.0`.

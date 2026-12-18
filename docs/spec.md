@@ -1028,7 +1028,9 @@ Not re-exported from the root.
 #### Codemod (`@promisepilot/migrate`)
 
 ADR 41. `npx @promisepilot/migrate [paths…]` (bin `promisepilot-migrate`, `packages/migrate`)
-rewrites `p-retry`, `p-limit`, `p-throttle` and `p-debounce` usage.
+rewrites `p-retry`, `p-limit`, `p-throttle` and `p-debounce` usage. **The package (CLI, shared
+transform machinery) and the `p-debounce` pass are implemented; the `p-retry`, `p-limit` and
+`p-throttle` passes are not yet** (files that load only those are skipped).
 
 - **Exact or TODO**: a construct is rewritten only when the result behaves the same; otherwise it
   stays with `// TODO(promisepilot-migrate): <reason and fix>` on its statement. A limiter or
@@ -1056,9 +1058,12 @@ rewrites `p-retry`, `p-limit`, `p-throttle` and `p-debounce` usage.
   `--only <libs>`, `--parser <babel|ts|tsx|flow>` (default: per file, `ts`/`tsx`/`babel` by
   extension), `--extensions`, `--ignore-pattern`, `--run-in-band`, `--force`, `--silent`,
   `--help`, `--version`; paths default to `.`; `node_modules` and git-ignored files are skipped.
-  It refuses to write on a dirty git tree without `--force`, never edits `package.json`, prints a
-  summary (changed files, TODOs by kind with locations, source packages still imported, notes,
-  next steps) and exits `0`, `1` (a file failed) or `2` (usage error, dirty tree).
+  `--print` prints instead of writing (it implies `--dry`). It refuses to write on a dirty git
+  tree without `--force`, never edits `package.json`, prints a summary (changed files, TODOs by
+  kind with locations, source packages still imported, notes, next steps) and exits `0`, `1` (a
+  file failed) or `2` (usage error, dirty tree). The transform also appends one JSON line per
+  file to a log the CLI passes it (`promisepilotLog`), because the runner forwards `api.stats`
+  in dry runs only (ADR 41).
 - **Package**: runtime dependency `jscodeshift ^17.4.1` only; exports the bin and `./transform`
   (CommonJS, for the jscodeshift CLI); Node ≥ 20; no size budget; fixture tests, idempotency,
   type-checked outputs, behaviour tests against the real p-* packages, 100 % coverage; Node 20

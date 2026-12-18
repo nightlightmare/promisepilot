@@ -1124,7 +1124,7 @@ The clock yields to the real event loop (`setImmediate`, or `setTimeout(0)` wher
 npx @promisepilot/migrate src
 ```
 
-[`@promisepilot/migrate`](https://github.com/nightlightmare/promisepilot/tree/main/packages/migrate#readme) is a codemod (on jscodeshift) that rewrites `p-debounce` code to promisepilot; `p-retry`, `p-limit` and `p-throttle` follow. It rewrites a construct only when the result behaves the same, writes old defaults out explicitly, and leaves everything else as it was with a `// TODO(promisepilot-migrate): …` comment, so nothing changes behaviour silently. Commit first (it refuses to write to a dirty git tree), try `--dry`, then install `promisepilot`, run your formatter and resolve the TODOs its summary lists.
+[`@promisepilot/migrate`](https://github.com/nightlightmare/promisepilot/tree/main/packages/migrate#readme) is a codemod (on jscodeshift) that rewrites `p-retry` and `p-debounce` code to promisepilot; `p-limit` and `p-throttle` follow. It rewrites a construct only when the result behaves the same, writes old defaults out explicitly, and leaves everything else as it was with a `// TODO(promisepilot-migrate): …` comment, so nothing changes behaviour silently. Commit first (it refuses to write to a dirty git tree), try `--dry`, then install `promisepilot`, run your formatter and resolve the TODOs its summary lists.
 
 promisepilot is an independent library, not a fork or a drop-in replacement of the packages below. Its functions cover the same jobs with different defaults and a shared cancellation model, so moving over is mostly mechanical but worth a look at the notes.
 
@@ -1172,6 +1172,8 @@ await retry(({ attempt, signal }) => getReport(attempt, { signal }), {
 | rejects with the last error                    | rejects with `RetryError` (`attempts`, last error as `cause`) when retries run out            |
 
 Other differences: promisepilot retries every error unless `shouldRetry` says otherwise (p-retry never retries non-network `TypeError`s; use `shouldRetry: retryOn.network()` for network errors only), honours `Retry-After`, and has `attemptTimeout`. `retryable(fn, opts)` wraps a function once instead of calling `pRetry` at every call site.
+
+`npx @promisepilot/migrate --only p-retry src` does this rewrite, writing p-retry's defaults out (`retries: 10, minDelay: 1000, maxDelay: Infinity, jitter: 'none'`) so the delays stay the same; its [README](https://github.com/nightlightmare/promisepilot/tree/main/packages/migrate#p-retry) lists every mapping and TODO.
 
 ### From `p-limit`
 

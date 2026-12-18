@@ -159,3 +159,26 @@
   one when retries run out.
 - **Joined call**: in `createFetch` with `dedupe`, concurrent `GET`/`HEAD` calls with the same key
   that share one underlying call; each caller gets its own clone of the response.
+- **Source package**: a library the codemod (`@promisepilot/migrate`) migrates from: `p-retry`,
+  `p-limit`, `p-throttle` or `p-debounce`. A **pass** holds one source package's rewrites.
+- **Exact rewrite**: a codemod rewrite after which the program behaves the same; anything else
+  stays as it was with a **TODO comment** (`// TODO(promisepilot-migrate): …`, one fixed message
+  per kind, never added twice).
+- **Memoized function**: what `memoizeAsync(fn)` returns (`MemoizedFn`): `fn`'s arguments plus an
+  optional trailing caller signal, with `delete`, `clear`, `status` and `size`. It remembers
+  successful results per key; errors are never cached.
+- **Fresh**: a memoized value less than `ttl` ms after its call settled. A call gets it without
+  calling `fn`.
+- **Stale**: a memoized value older than `ttl` but less than `ttl + staleWhileRevalidate` ms. A call
+  gets it at once and starts a background refresh. Not to be confused with a **stale result** of a
+  superseded invocation, which never resolves a caller.
+- **Expired**: a memoized value at least `ttl + staleWhileRevalidate` ms old. It is never served; a
+  call treats the key as missing, and the entry is dropped lazily (on use, by a sweep or by `size`).
+- **Stale-while-revalidate**: serving a stale value at once while refreshing it in the background
+  (the name of RFC 5861's directive); the `staleWhileRevalidate` option is how long that lasts.
+- **Background refresh**: the call of `fn` a stale hit starts when no call for the key is in
+  flight. No caller waits for it and none can cancel it; only `delete`/`clear` abort it when nobody
+  joined it. Its failure is swallowed and the stale value stays until it expires.
+- **Waiter**: a caller of a memoized function waiting for the key's call in flight (it started the
+  call or joined it). A waiter whose signal aborts leaves at once; the call is cancelled when its
+  last waiter leaves. Callers without a signal never leave.

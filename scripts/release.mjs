@@ -224,6 +224,18 @@ function readPackedManifest(tgz) {
   return exec('tar', ['-xzOf', tgz, 'package/package.json'], { check: true }).stdout
 }
 
+/**
+ * One line per new package still at `0.0.0`: neither published nor released until its first
+ * version PR (the maintainer publishes `0.0.0` by hand, ADR 29).
+ *
+ * @param {{ dir: string, manifest: Record<string, any> }[]} packages
+ */
+export function skippedPackages(packages) {
+  return packages
+    .filter((p) => !p.manifest.private && p.manifest.version === '0.0.0')
+    .map((p) => `${p.manifest.name}@0.0.0: skipped (new package, waits for its first version PR)`)
+}
+
 function describe(step) {
   const todo = [step.publish && 'publish', step.release && 'release'].filter(Boolean)
   return `${step.tag}: ${todo.length ? todo.join(' + ') : 'nothing to do'}`
@@ -233,8 +245,10 @@ function describe(step) {
 export function main(argv = process.argv.slice(2), env = process.env, run = exec) {
   const dryRun = argv.includes('--dry-run')
   const root = fileURLToPath(new URL('..', import.meta.url))
-  const steps = plan(orderPackages(readPackages(root)), run)
+  const packages = readPackages(root)
+  const steps = plan(orderPackages(packages), run)
   for (const step of steps) console.log(describe(step))
+  for (const line of skippedPackages(packages)) console.log(line)
   const work = steps.some((s) => s.publish || s.release)
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `work=${work}\n`)
   if (dryRun || !work) return

@@ -30,6 +30,8 @@ jobs:
         id: badge
         run: echo "json=$(node scripts/coverage-badge.mjs)" >> "$GITHUB_OUTPUT"
       - run: pnpm -r build
+      # The generated comparison tables in README.md and docs/benchmarks.md must be current (ADR 42).
+      - run: pnpm --filter promisepilot compare --check
       - run: pnpm -r smoke
       # The release script: unit tests, and its plan for this tree (read-only, no npm or gh writes).
       - run: pnpm test:scripts
@@ -105,6 +107,8 @@ jobs:
           node packages/otel/scripts/smoke.mjs
           node packages/redis/scripts/smoke.mjs
           node packages/react/scripts/smoke.mjs
+          node packages/migrate/scripts/smoke.mjs
+      # @promisepilot/migrate is a Node CLI (ADR 41): no Bun or Deno legs.
       - if: matrix.runtime == 'bun'
         uses: oven-sh/setup-bun@v2
       - if: matrix.runtime == 'bun'

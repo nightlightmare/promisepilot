@@ -8,6 +8,7 @@
     "pnpm-lock.yaml",
     ".changeset/*.md",
     "CHANGELOG.md",
-    "docs/spec.md"
+    "docs/spec.md",
+    "packages/migrate/test/fixtures"
   ]
 }

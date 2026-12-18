@@ -7,6 +7,7 @@ import {
   readsThisOrArguments,
   type Context,
 } from '../lib/context'
+import { isFunction } from '../lib/functions'
 import type { TodoKind } from '../lib/todo'
 import type { Pass, PassInput } from './pass'
 
@@ -53,9 +54,6 @@ const names = (ctx: Context, node: Node): Set<string> =>
       .nodes()
       .map((n: Node) => n.name),
   ])
-
-const isFunction = (node: Node) =>
-  node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression'
 
 /** `pRetry(input, opts?)` or `makeRetriable(fn, opts?)` with `ref` as the callee. */
 function convertCall(

@@ -1,6 +1,7 @@
 import type { ASTPath } from 'jscodeshift'
 import { literalValue, nameOf, plainArguments, propertyKey, type Node } from '../lib/ast'
-import { addTodo, parseExpression, readsThisOrArguments, type Context } from '../lib/context'
+import { addTodo, parseExpression } from '../lib/context'
+import { isExactFunction } from '../lib/functions'
 import type { Pass, PassInput } from './pass'
 
 /**
@@ -87,23 +88,4 @@ function convertPromise({ ctx, imports, binding }: PassInput, ref: ASTPath): boo
   call.arguments = [args[0], parseExpression(ctx, `{ key: () => ${ctx.quote}${ctx.quote} }`)]
   ctx.converted.add('p-debounce')
   return true
-}
-
-/**
- * `true` for an inline function whose parameters are fixed (no default, optional or rest
- * parameter) and, for a `function`, that reads neither `this` nor `arguments`: the extra signal
- * argument `debounceAsync` passes can then not reach it.
- */
-function isExactFunction(ctx: Context, path: ASTPath<Node>): boolean {
-  const fn = path.value
-  const arrow = fn.type === 'ArrowFunctionExpression'
-  if (!arrow && fn.type !== 'FunctionExpression') return false
-  const fixed = fn.params.every(
-    (p: Node) =>
-      !p.optional &&
-      p.type !== 'AssignmentPattern' &&
-      p.type !== 'RestElement' &&
-      p.name !== 'this',
-  )
-  return fixed && !readsThisOrArguments(ctx, fn)
 }

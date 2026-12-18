@@ -1150,7 +1150,7 @@ The clock yields to the real event loop (`setImmediate`, or `setTimeout(0)` wher
 npx @promisepilot/migrate src
 ```
 
-[`@promisepilot/migrate`](https://github.com/nightlightmare/promisepilot/tree/main/packages/migrate#readme) is a codemod (on jscodeshift) that rewrites `p-retry`, `p-throttle` and `p-debounce` code to promisepilot; `p-limit` follows. It rewrites a construct only when the result behaves the same, writes old defaults out explicitly, and leaves everything else as it was with a `// TODO(promisepilot-migrate): …` comment, so nothing changes behaviour silently. Commit first (it refuses to write to a dirty git tree), try `--dry`, then install `promisepilot`, run your formatter and resolve the TODOs its summary lists.
+[`@promisepilot/migrate`](https://github.com/nightlightmare/promisepilot/tree/main/packages/migrate#readme) is a codemod (on jscodeshift) that rewrites `p-retry`, `p-limit`, `p-throttle` and `p-debounce` code to promisepilot. It rewrites a construct only when the result behaves the same, writes old defaults out explicitly, and leaves everything else as it was with a `// TODO(promisepilot-migrate): …` comment, so nothing changes behaviour silently. Commit first (it refuses to write to a dirty git tree), try `--dry`, then install `promisepilot`, run your formatter and resolve the TODOs its summary lists.
 
 promisepilot is an independent library, not a fork or a drop-in replacement of the packages below. Its functions cover the same jobs with different defaults and a shared cancellation model, so moving over is mostly mechanical but worth a look at the notes.
 
@@ -1221,6 +1221,7 @@ await Promise.all(urls.map((url) => limiter.run((signal) => fetch(url, { signal 
 - `limit.concurrency = n` → `limiter.setConcurrency(n)`; reading `limit.concurrency` → `limiter.concurrency`.
 - `limit.map(items, fn)` → `mapLimit(items, 4, fn)`, which also takes async iterables and a `signal`.
 - `limitFunction(fn, { concurrency })` → `createLimiter({ concurrency }).wrap(fn)`.
+- `npx @promisepilot/migrate --only p-limit src` makes these rewrites for you (`limit.map` becomes `Promise.all(Array.from(items, …limiter.run…))`, which shares the limiter's limit as `limit.map` did).
 
 ### From `p-queue`
 

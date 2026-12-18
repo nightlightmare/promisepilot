@@ -60,16 +60,21 @@ describe('reporting', () => {
     }
   })
 
-  test('a file loading only another source package still reports it as imported', () => {
+  test('a source package left out of --only still reports it as imported', () => {
     const log = join(temp, 'others.jsonl')
     const source = [
       "import pDebounce from 'p-debounce'",
       "import pLimit from 'p-limit'",
-      'export const d = pDebounce(async () => pLimit(1)(async () => 1), 1)',
+      "import pThrottle from 'p-throttle'",
+      'const limit = pLimit(1)',
+      'export const d = pDebounce(pThrottle({ limit: 1, interval: 1 })(async () => 1), 1)',
+      'export const l = limit(async () => 1)',
       '',
     ].join('\n')
-    run('a.js', source, { promisepilotLog: log })
-    expect(JSON.parse(readFileSync(log, 'utf8')).imported).toEqual(['p-limit'])
+    run('a.js', source, { only: 'p-debounce', promisepilotLog: log })
+    const record = JSON.parse(readFileSync(log, 'utf8'))
+    expect(record.converted).toEqual(['p-debounce'])
+    expect(record.imported).toEqual(['p-limit', 'p-throttle'])
   })
 
   test('findTodos ignores TODO comments whose text was edited by hand', () => {
@@ -90,6 +95,41 @@ describe('options', () => {
     ['unknown names only: skipped', 'lodash', undefined],
   ])('only: %s', (_, only, output) => {
     expect(run('a.js', source, only === undefined ? {} : { only }).output).toBe(output)
+  })
+
+  test.each([
+    [
+      'p-limit',
+      [
+        "import pDebounce from 'p-debounce'",
+        "import { createLimiter } from 'promisepilot'",
+        'const limit = createLimiter({ concurrency: 2 })',
+        'export const d = pDebounce(async () => limit.run(async () => 1), 1)',
+      ],
+      ['p-limit'],
+    ],
+    [
+      'p-debounce',
+      [
+        "import { debounceAsync } from 'promisepilot'",
+        "import pLimit from 'p-limit'",
+        'const limit = pLimit(2)',
+        'export const d = debounceAsync(async () => limit(async () => 1), 1)',
+      ],
+      ['p-debounce'],
+    ],
+  ])('only: %s converts that package and leaves the other', (only, lines, converted) => {
+    const log = join(temp, `only-${only}.jsonl`)
+    const both = [
+      "import pDebounce from 'p-debounce'",
+      "import pLimit from 'p-limit'",
+      'const limit = pLimit(2)',
+      'export const d = pDebounce(async () => limit(async () => 1), 1)',
+      '',
+    ].join('\n')
+    expect(run('a.js', both, { only, promisepilotLog: log }).output).toBe([...lines, ''].join('\n'))
+    const record = JSON.parse(readFileSync(log, 'utf8'))
+    expect(record.converted).toEqual(converted)
   })
 
   test('only: each library converts only when listed', () => {

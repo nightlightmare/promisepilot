@@ -6,12 +6,13 @@ import { parseOnly, type Library } from './lib/libraries'
 import { findSources, importedLibraries, isTypeUse, references } from './lib/sources'
 import { findTodos, TODO_MESSAGES, type TodoLocation } from './lib/todo'
 import { pDebounce } from './passes/p-debounce'
+import { pLimit } from './passes/p-limit'
 import { pRetry } from './passes/p-retry'
 import { pThrottle } from './passes/p-throttle'
 import type { Pass } from './passes/pass'
 
-/** The per-library passes, in `--only` order. Draft 05 adds `p-limit`. */
-const PASSES: readonly Pass[] = [pRetry, pThrottle, pDebounce]
+/** The per-library passes, in `--only` order. */
+const PASSES: readonly Pass[] = [pRetry, pLimit, pThrottle, pDebounce]
 
 /** One line of the `promisepilotLog` file: what the transform did to one file. */
 export interface FileRecord {

@@ -32,6 +32,15 @@ export const TODO_MESSAGES = {
   'retry-stop':
     'retry rejects with this StopRetry (p-retry rejected with the error it wrapped): check what catches it',
   'retry-other': 'this use of p-retry is not converted: rewrite it with retry or retryable by hand',
+  'limit-kept':
+    'this limiter is kept: one of its uses cannot be converted (passed, returned, exported, reassigned, …); convert it to createLimiter by hand',
+  'limit-clear':
+    'clear() rejects the queued calls with QueueClearedError (clearQueue() left them pending): handle that rejection where they are awaited',
+  'limit-deferred':
+    'fn and its arguments are now read when the task starts, not when it is queued: check they do not change in between',
+  'limit-function-clear':
+    'the wrapped function has no clearQueue(): keep the createLimiter in a variable and call its clear()',
+  'limit-other': 'this use of p-limit is not converted: rewrite it with createLimiter by hand',
   'throttle-options':
     'p-throttle options other than a literal { limit, interval, strict } are not converted: this throttle is kept',
   'throttle-no-equivalent':

@@ -204,7 +204,10 @@ const isReference = (path: ASTPath<Node>): boolean =>
 export const references = (ctx: Context, binding: Binding): ASTPath[] =>
   referencesTo(ctx, binding.local, binding.statement.scope, binding.id)
 
-/** Every reference to the variable `name` declared by `id` in `scope` (see {@link references}). */
+/**
+ * Every reference to the variable `name` declared by `id` in `scope` (see {@link references}):
+ * also a local variable, such as a limiter or throttle bound with `const`.
+ */
 export function referencesTo(ctx: Context, name: string, scope: unknown, id: Node): ASTPath[] {
   const { j, root } = ctx
   return root

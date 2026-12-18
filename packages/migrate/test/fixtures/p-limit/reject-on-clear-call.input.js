@@ -11,3 +11,6 @@ export const run = (task) => limit(task)
 function readFlag() {
   return true
 }
+
+const { clearQueue } = limitFunction(async (id) => id, { concurrency: 1 })
+export { clearQueue }

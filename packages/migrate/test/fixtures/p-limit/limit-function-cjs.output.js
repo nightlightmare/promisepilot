@@ -12,3 +12,5 @@ function cancel() {
 }
 
 module.exports = { limitedSave, cancel }
+
+module.exports.limitedLoad = createLimiter({ concurrency: 2 }).wrap(async (id) => id)

@@ -44,9 +44,13 @@
     "test/fixtures/p-limit/escapes.output.js",
     "test/fixtures/p-limit/let-reassigned.output.js",
     "test/fixtures/p-limit/limit-function-cjs.output.js",
+    "test/fixtures/p-limit/map-mappers.output.js",
     "test/fixtures/p-limit/map-member.output.js",
     "test/fixtures/p-limit/other-uses.output.ts",
     "test/fixtures/p-limit/reject-on-clear-call.output.js",
-    "test/fixtures/p-limit/shadowed-promise.output.js"
+    "test/fixtures/p-limit/shadowed-promise.output.js",
+    "test/fixtures/p-limit/stability.output.js",
+    "test/fixtures/p-limit/suspends.output.js",
+    "test/fixtures/p-limit/writes.output.js"
   ]
 }

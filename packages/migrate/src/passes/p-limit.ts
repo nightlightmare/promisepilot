@@ -269,18 +269,18 @@ function mapEdit(ctx: Context, path: ASTPath<Node>): Edit | undefined {
  */
 function arity(ctx: Context, path: ASTPath<Node>): number {
   let fn: ASTPath<Node> | undefined = path
+  const { name } = path.value
   if (path.value.type === 'Identifier' && isStable(ctx, path)) {
-    const name = path.value.name
-    const [declared] = path.scope.lookup(name)?.getBindings()[name] ?? []
-    const parent = declared?.parent
+    const parent = path.scope.lookup(name)?.getBindings()[name][0].parent
+    const kind = parent?.value.type
     fn =
-      parent?.value.type === 'FunctionDeclaration'
+      kind === 'FunctionDeclaration'
         ? parent
-        : parent?.value.type === 'VariableDeclarator' && parent.parent.value.kind === 'const'
+        : kind === 'VariableDeclarator' && parent.parent.value.kind === 'const'
           ? parent.get('init')
           : undefined
   }
-  return fn?.value && isExactFunction(ctx, fn) ? Math.min(fn.value.params.length, 2) : 2
+  return fn && isExactFunction(ctx, fn) ? Math.min(fn.value.params.length, 2) : 2
 }
 
 /** `limitFunction(fn, options)` → `createLimiter(options).wrap(fn)`. */
@@ -289,19 +289,18 @@ function convertLimitFunction({ ctx, imports, binding }: PassInput, ref: ASTPath
   const call: Node = ref.parent.value
   const args = call.type === 'CallExpression' && ref.name === 'callee' && plainArguments(call, 2, 2)
   const opts = args && limiterOptions(ctx, args[1], true)
-  if (!opts) return false
+  const declarator = ref.parent.parent
+  const id = declarator.value.type === 'VariableDeclarator' && declarator.value.id
+  // A destructured result (`const { clearQueue } = limitFunction(…)`) has no equivalent.
+  if (!opts || (id && id.type !== 'Identifier')) return false
   const create = j.callExpression(j.identifier(imports.use('createLimiter', binding)), [opts.build()])
   call.callee = j.memberExpression(create, j.identifier('wrap'))
   call.arguments = [args[0]]
   // The wrapped function has no `clearQueue`: a TODO at each use of it in this file.
-  const declarator = ref.parent.parent
-  if (declarator.value.type === 'VariableDeclarator' && declarator.value.id.type === 'Identifier') {
-    const id = declarator.value.id
-    for (const use of references(ctx, { local: id.name, id, statement: declarator })) {
-      const member = use.parent.value
-      if (member.type === 'MemberExpression' && nameOf(member.property) === 'clearQueue')
-        addTodo(ctx, use, 'limit-function-clear')
-    }
+  for (const use of id ? references(ctx, { local: id.name, id, statement: declarator }) : []) {
+    const member = use.parent.value
+    if (member.type === 'MemberExpression' && nameOf(member.property) === 'clearQueue')
+      addTodo(ctx, use, 'limit-function-clear')
   }
   ctx.converted.add('p-limit')
   return true

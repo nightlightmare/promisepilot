@@ -11,3 +11,5 @@ function cancel() {
 }
 
 module.exports = { limitedSave, cancel }
+
+module.exports.limitedLoad = limitFunction(async (id) => id, { concurrency: 2 })

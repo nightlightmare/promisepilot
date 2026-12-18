@@ -13,3 +13,7 @@ export const run = (task) => limit(task)
 function readFlag() {
   return true
 }
+
+// TODO(promisepilot-migrate): this use of p-limit is not converted: rewrite it with createLimiter by hand
+const { clearQueue } = limitFunction(async (id) => id, { concurrency: 1 })
+export { clearQueue }

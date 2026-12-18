@@ -16,7 +16,7 @@ creates it and 02 rebases onto it.
   git-ignored), `base: '/promisepilot/'`, `outDir: site/dist`, multi-page `input` from
   `writePages()`, aliases `^promisepilot$` → `packages/promisepilot/src/index.ts` and
   `^promisepilot/(retry|limiter|timing|breaker|batch|hedge|distributed|testing|observe|fetch|cache)$`
-  → `packages/promisepilot/src/$1.ts` (check the actual entry file names in `tsdown.config.ts`),
+  → `packages/promisepilot/src/$1/index.ts` (the entries of `tsdown.config.ts`),
   and a plugin that emits `sitemap.xml`, `robots.txt`, `llms.txt`/`llms-full.txt` (copied from the
   root once 02 has merged; skipped while they do not exist) and each page's `index.md`.
 - **`site/content.mjs`**: `section(file, heading)`, `block(file, name)`, `render(markdown)`

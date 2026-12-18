@@ -1,6 +1,6 @@
 {
   "name": "@promisepilot/migrate",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Codemod from p-retry, p-limit, p-throttle and p-debounce to promisepilot: exact rewrites or a TODO, never a silent behaviour change.",
   "keywords": [
     "codemod",

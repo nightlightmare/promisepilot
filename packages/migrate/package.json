@@ -58,6 +58,7 @@
     "p-debounce": "^6.0.0",
     "p-limit": "^7.3.3",
     "p-retry": "^9.0.0",
+    "p-throttle": "^8.1.1",
     "promisepilot": "workspace:*"
   },
   "engines": {

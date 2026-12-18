@@ -66,6 +66,9 @@ importers:
       p-retry:
         specifier: ^9.0.0
         version: 9.0.0
+      p-throttle:
+        specifier: ^8.1.1
+        version: 8.1.1
       promisepilot:
         specifier: workspace:*
         version: link:../promisepilot

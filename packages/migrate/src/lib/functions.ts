@@ -2,18 +2,6 @@ import type { ASTPath } from 'jscodeshift'
 import type { Node } from './ast'
 import { readsThisOrArguments, type Context } from './context'
 
-/** A call's arguments when it has `min`…`max` of them, no spread and no type arguments. */
-export function plainArguments(call: Node, min: number, max: number): Node[] | undefined {
-  const args: Node[] = call.arguments
-  const plain =
-    args.length >= min &&
-    args.length <= max &&
-    !args.some((a) => a.type === 'SpreadElement') &&
-    !call.typeParameters &&
-    !call.typeArguments
-  return plain ? args : undefined
-}
-
 export const isFunction = (node: Node): boolean =>
   node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression'
 

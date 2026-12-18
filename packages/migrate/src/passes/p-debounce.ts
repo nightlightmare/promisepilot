@@ -1,7 +1,7 @@
 import type { ASTPath } from 'jscodeshift'
-import { literalValue, nameOf, propertyKey, type Node } from '../lib/ast'
+import { literalValue, nameOf, plainArguments, propertyKey, type Node } from '../lib/ast'
 import { addTodo, parseExpression } from '../lib/context'
-import { isExactFunction, plainArguments } from '../lib/functions'
+import { isExactFunction } from '../lib/functions'
 import type { Pass, PassInput } from './pass'
 
 /**

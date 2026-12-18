@@ -1,15 +1,8 @@
 import type { ASTPath } from 'jscodeshift'
-import { literalValue, nameOf, propertyKey, type Node } from '../lib/ast'
+import { literalValue, nameOf, plainArguments, propertyKey, type Node } from '../lib/ast'
 import { addTodo, parseExpression, type Context } from '../lib/context'
-import {
-  isExactFunction,
-  isFunction,
-  isStable,
-  isWrite,
-  plainArguments,
-  suspends,
-} from '../lib/functions'
-import { references } from '../lib/sources'
+import { isExactFunction, isFunction, isStable, isWrite, suspends } from '../lib/functions'
+import { referencesTo } from '../lib/sources'
 import type { Pass, PassInput } from './pass'
 
 /**
@@ -141,9 +134,7 @@ function limiterUses(
 ): (Edit | undefined)[] | undefined {
   const id = declarator.value.id
   if (declarator.scope.getBindings()[id.name].length > 1) return undefined
-  return references(ctx, { local: id.name, id, statement: declarator }).map((use) =>
-    useEdit(ctx, use, rejects),
-  )
+  return referencesTo(ctx, id.name, declarator.scope, id).map((use) => useEdit(ctx, use, rejects))
 }
 
 const RENAMES: Record<string, string> = { activeCount: 'pending', pendingCount: 'size' }
@@ -304,7 +295,7 @@ function convertLimitFunction({ ctx, imports, binding }: PassInput, ref: ASTPath
   call.callee = j.memberExpression(create, j.identifier('wrap'))
   call.arguments = [args[0]]
   // The wrapped function has no `clearQueue`: a TODO at each use of it in this file.
-  for (const use of id ? references(ctx, { local: id.name, id, statement: declarator }) : []) {
+  for (const use of id ? referencesTo(ctx, id.name, declarator.scope, id) : []) {
     const member = use.parent.value
     if (member.type === 'MemberExpression' && nameOf(member.property) === 'clearQueue')
       addTodo(ctx, use, 'limit-function-clear')

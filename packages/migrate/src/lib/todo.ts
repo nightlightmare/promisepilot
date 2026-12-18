@@ -41,6 +41,20 @@ export const TODO_MESSAGES = {
   'limit-function-clear':
     'the wrapped function has no clearQueue(): keep the createLimiter in a variable and call its clear()',
   'limit-other': 'this use of p-limit is not converted: rewrite it with createLimiter by hand',
+  'throttle-options':
+    'p-throttle options other than a literal { limit, interval, strict } are not converted: this throttle is kept',
+  'throttle-no-equivalent':
+    'signal, onDelay and weight have no promisepilot equivalent: this throttle is kept',
+  'throttle-range':
+    'createLimiter needs an integer limit ≥ 1 and an interval > 0: this throttle is kept',
+  'throttle-escapes':
+    'this throttle is used other than as throttle(fn): it is kept; convert it and its uses by hand',
+  'throttle-property':
+    "isEnabled, queueSize and abort do not exist on a wrapped function: use the limiter's size, pause() or clear()",
+  'throttle-this':
+    "the wrapped function no longer gets the caller's `this`: bind it to its object or rewrite it as an arrow function",
+  'throttle-other':
+    'this use of p-throttle is not converted: rewrite it with createLimiter({ rate }) by hand',
   'debounce-fn-signal':
     'fn now gets an AbortSignal as an extra last argument: check it has no optional or rest parameter',
   'debounce-signal':

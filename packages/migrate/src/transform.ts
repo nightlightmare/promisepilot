@@ -71,7 +71,10 @@ export default function transform(
   }
 
   const output = ctx.changed
-    ? matchSemicolons(root.toSource({ quote: ctx.quote == '"' ? 'double' : 'single', wrapColumn: Infinity }), file.source)
+    ? matchSemicolons(
+        root.toSource({ quote: ctx.quote == '"' ? 'double' : 'single', wrapColumn: Infinity }),
+        file.source,
+      )
     : file.source
   const todos = findTodos(output)
   for (const todo of todos) {

@@ -1319,6 +1319,16 @@ Node 24; `bottleneck` 2.19.5, `p-debounce` 6.0.0, `p-limit` 7.3.3, `p-memoize` 9
 
 On 100 000 micro-tasks the limiter is as fast as `p-limit` and 2–4× faster than `p-queue`; `bottleneck` took 3–4 ms per task in the same run (300–410 s per 100 000), about 1 000× the limiter's time. A successful `retry` call adds about 0.5 µs. Numbers and method: [docs/benchmarks.md](./docs/benchmarks.md). Run them with `pnpm --filter promisepilot bench` (the core lives in `packages/promisepilot` of a pnpm workspace).
 
+## More from nightlightmare
+
+<!-- more-from:start -->
+
+- [llmmend](https://github.com/nightlightmare/llmmend): repair JSON and parse streams from any LLM provider (TypeScript and Python)
+- [frontstash](https://github.com/nightlightmare/frontstash): typed browser storage, CSV and XLSX export that opens correctly in Excel, downloads
+- [russkit](https://github.com/nightlightmare/russkit): Russian requisites, amounts in words, plurals, phones and name declension (TypeScript and Python)
+
+<!-- more-from:end -->
+
 ## License
 
 MIT © nightlightmare

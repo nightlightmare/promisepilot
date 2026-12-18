@@ -13,6 +13,48 @@ export const TODO_MESSAGES = {
   require:
     'this require() is not converted: use a top-level `const x = require(…)` or destructure it',
   'type-only': "a type from the source package is kept: use promisepilot's types instead",
+  'retry-input':
+    'the input expression is now evaluated on every attempt: move it into a variable if that matters',
+  'retry-this': 'retryable calls fn without `this`: bind the method if it reads `this`',
+  'retry-randomize':
+    "jitter: 'full' waits a random 0-100 % of the delay (p-retry's randomize waited 100-200 %): check the delays",
+  'retry-max-retry-time':
+    'maxRetryTime is now totalTimeout: it also aborts the running attempt and rejects with TimeoutError',
+  'retry-should-retry':
+    'shouldRetry now gets (error, { attempt, retriesLeft, elapsed }): rewrite it for these arguments',
+  'retry-on-failed-attempt':
+    'onFailedAttempt has no exact equivalent: move it to onRetry (not called after the last attempt)',
+  'retry-should-consume-retry':
+    'shouldConsumeRetry has no promisepilot equivalent: every failed attempt now uses a retry',
+  'retry-unref': 'unref has no promisepilot equivalent: a pending retry keeps the process alive',
+  'retry-options':
+    "options passed through as is: rename minTimeout/maxTimeout/randomize/maxRetryTime and write out p-retry's defaults",
+  'retry-stop':
+    'retry rejects with this StopRetry (p-retry rejected with the error it wrapped): check what catches it',
+  'retry-other': 'this use of p-retry is not converted: rewrite it with retry or retryable by hand',
+  'limit-kept':
+    'this limiter is kept: one of its uses cannot be converted (passed, returned, exported, reassigned, …); convert it to createLimiter by hand',
+  'limit-clear':
+    'clear() rejects the queued calls with QueueClearedError (clearQueue() left them pending): handle that rejection where they are awaited',
+  'limit-deferred':
+    'fn and its arguments are now read when the task starts, not when it is queued: check they do not change in between',
+  'limit-function-clear':
+    'the wrapped function has no clearQueue(): keep the createLimiter in a variable and call its clear()',
+  'limit-other': 'this use of p-limit is not converted: rewrite it with createLimiter by hand',
+  'throttle-options':
+    'p-throttle options other than a literal { limit, interval, strict } are not converted: this throttle is kept',
+  'throttle-no-equivalent':
+    'signal, onDelay and weight have no promisepilot equivalent: this throttle is kept',
+  'throttle-range':
+    'createLimiter needs an integer limit ≥ 1 and an interval > 0: this throttle is kept',
+  'throttle-escapes':
+    'this throttle is used other than as throttle(fn): it is kept; convert it and its uses by hand',
+  'throttle-property':
+    "isEnabled, queueSize and abort do not exist on a wrapped function: use the limiter's size, pause() or clear()",
+  'throttle-this':
+    "the wrapped function no longer gets the caller's `this`: bind it to its object or rewrite it as an arrow function",
+  'throttle-other':
+    'this use of p-throttle is not converted: rewrite it with createLimiter({ rate }) by hand',
   'debounce-fn-signal':
     'fn now gets an AbortSignal as an extra last argument: check it has no optional or rest parameter',
   'debounce-signal':

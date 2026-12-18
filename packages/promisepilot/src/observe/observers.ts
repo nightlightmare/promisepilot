@@ -1,4 +1,5 @@
 import type { Breaker } from '../breaker/breaker'
+import type { MemoizedFn } from '../cache/memoize'
 import { hedge } from '../hedge/hedge'
 import type { KeyedLimiter } from '../limiter/keyed'
 import type { Limiter } from '../limiter/limiter'
@@ -146,4 +147,36 @@ export function observeBreaker(
     (...args) =>
       run(() => fn(...args))
   return delegate(breaker, { run, wrap })
+}
+
+// `promisepilot.cache.result` by `status`; `undefined` (a call would call `fn`) is a `miss`.
+const cacheResults: Record<string, string> = { fresh: 'hit', stale: 'stale', pending: 'join' }
+
+/**
+ * Returns `memoized` as a drop-in memoized function whose calls emit events: `start` carries
+ * `promisepilot.cache.result` (`hit`, `stale`, `join` or `miss`, from `status` just before the
+ * call), then one `finish`. Background refreshes are not reported. Every member is the original's.
+ */
+export function observeMemoized<A extends unknown[], T>(
+  memoized: MemoizedFn<A, T>,
+  observer: Observer,
+  opts: ObserveOptions = {},
+): MemoizedFn<A, T> {
+  return new Proxy(memoized, {
+    apply(m, _, args: unknown[]) {
+      let r = 'miss'
+      try {
+        // The trailing caller signal is not part of the key.
+        r =
+          cacheResults[
+            m.status(...((args.at(-1) instanceof AbortSignal ? args.slice(0, -1) : args) as A))!
+          ] ?? r
+      } catch {
+        // A key that cannot be computed: the call rejects with it.
+      }
+      return operation(observer, opts, 'cache', undefined, { 'promisepilot.cache.result': r }).end(
+        () => Reflect.apply(m, _, args) as Promise<T>,
+      )
+    },
+  })
 }

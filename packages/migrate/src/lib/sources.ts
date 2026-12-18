@@ -201,14 +201,19 @@ const isReference = (path: ASTPath<Node>): boolean =>
  * Every identifier that resolves to `binding` through scope analysis (design Q45): a local of the
  * same name in an inner scope shadows it and is left alone.
  */
-export function references(ctx: Context, binding: Binding): ASTPath[] {
+export const references = (ctx: Context, binding: Binding): ASTPath[] =>
+  referencesTo(ctx, binding.local, binding.statement.scope, binding.id)
+
+/**
+ * Every reference to the variable `name` declared by `id` in `scope` (see {@link references}):
+ * also a local variable, such as a limiter or throttle bound with `const`.
+ */
+export function referencesTo(ctx: Context, name: string, scope: unknown, id: Node): ASTPath[] {
   const { j, root } = ctx
-  const scope = binding.statement.scope
   return root
-    .find(j.Identifier, { name: binding.local })
+    .find(j.Identifier, { name })
     .filter(
-      (p: ASTPath<Node>) =>
-        p.value !== binding.id && isReference(p) && p.scope.lookup(binding.local) === scope,
+      (p: ASTPath<Node>) => p.value !== id && isReference(p) && p.scope.lookup(name) === scope,
     )
     .paths()
 }

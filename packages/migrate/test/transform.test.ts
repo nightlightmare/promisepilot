@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, test } from 'vitest'
 import { parserFor } from '../src/lib/context'
-import { findTodos, todoText } from '../src/lib/todo'
+import { findTodos, TODO_MESSAGES, todoText } from '../src/lib/todo'
 import type { FileRecord } from '../src/transform'
 import { run } from './helpers'
 
@@ -60,16 +60,21 @@ describe('reporting', () => {
     }
   })
 
-  test('a file loading only another source package still reports it as imported', () => {
+  test('a source package left out of --only still reports it as imported', () => {
     const log = join(temp, 'others.jsonl')
     const source = [
       "import pDebounce from 'p-debounce'",
-      "import pRetry from 'p-retry'",
-      'export const d = pDebounce(async () => pRetry(async () => 1), 1)',
+      "import pLimit from 'p-limit'",
+      "import pThrottle from 'p-throttle'",
+      'const limit = pLimit(1)',
+      'export const d = pDebounce(pThrottle({ limit: 1, interval: 1 })(async () => 1), 1)',
+      'export const l = limit(async () => 1)',
       '',
     ].join('\n')
-    run('a.js', source, { promisepilotLog: log })
-    expect(JSON.parse(readFileSync(log, 'utf8')).imported).toEqual(['p-retry'])
+    run('a.js', source, { only: 'p-debounce', promisepilotLog: log })
+    const record = JSON.parse(readFileSync(log, 'utf8'))
+    expect(record.converted).toEqual(['p-debounce'])
+    expect(record.imported).toEqual(['p-limit', 'p-throttle'])
   })
 
   test('findTodos ignores TODO comments whose text was edited by hand', () => {
@@ -90,6 +95,58 @@ describe('options', () => {
     ['unknown names only: skipped', 'lodash', undefined],
   ])('only: %s', (_, only, output) => {
     expect(run('a.js', source, only === undefined ? {} : { only }).output).toBe(output)
+  })
+
+  test.each([
+    [
+      'p-limit',
+      [
+        "import pDebounce from 'p-debounce'",
+        "import { createLimiter } from 'promisepilot'",
+        'const limit = createLimiter({ concurrency: 2 })',
+        'export const d = pDebounce(async () => limit.run(async () => 1), 1)',
+      ],
+      ['p-limit'],
+    ],
+    [
+      'p-debounce',
+      [
+        "import { debounceAsync } from 'promisepilot'",
+        "import pLimit from 'p-limit'",
+        'const limit = pLimit(2)',
+        'export const d = debounceAsync(async () => limit(async () => 1), 1)',
+      ],
+      ['p-debounce'],
+    ],
+  ])('only: %s converts that package and leaves the other', (only, lines, converted) => {
+    const log = join(temp, `only-${only}.jsonl`)
+    const both = [
+      "import pDebounce from 'p-debounce'",
+      "import pLimit from 'p-limit'",
+      'const limit = pLimit(2)',
+      'export const d = pDebounce(async () => limit(async () => 1), 1)',
+      '',
+    ].join('\n')
+    expect(run('a.js', both, { only, promisepilotLog: log }).output).toBe([...lines, ''].join('\n'))
+    const record = JSON.parse(readFileSync(log, 'utf8'))
+    expect(record.converted).toEqual(converted)
+  })
+
+  test('only: each library converts only when listed', () => {
+    const both = [
+      "import pDebounce from 'p-debounce'",
+      "import pRetry from 'p-retry'",
+      'export const d = pDebounce(async () => pRetry(async () => 1), 1)',
+      '',
+    ].join('\n')
+    const retried =
+      "retry(async () => 1, { retries: 10, minDelay: 1000, maxDelay: Infinity, jitter: 'none' })"
+    const onlyRetry = run('a.js', both, { only: 'p-retry' }).output!
+    expect(onlyRetry).toContain(`pDebounce(async () => ${retried}, 1)`)
+    expect(onlyRetry).toContain("import { retry } from 'promisepilot'")
+    const onlyDebounce = run('a.js', both, { only: 'p-debounce' }).output!
+    expect(onlyDebounce).toContain('debounceAsync(async () => pRetry(async () => 1), 1)')
+    expect(run('a.js', both).output).toContain(`debounceAsync(async () => ${retried}, 1)`)
   })
 
   test('promisepilotParser forces a parser (flow for a .js file)', () => {
@@ -156,4 +213,12 @@ describe('promisepilot imports', () => {
       'const { dedupe } = require("promisepilot");\nmodule.exports = dedupe(f, { key: () => "" });\n',
     )
   })
+})
+
+test('the package README documents every TODO kind with its exact message', () => {
+  const readme = readFileSync(join(import.meta.dirname, '../README.md'), 'utf8')
+  const rows = new Map(
+    [...readme.matchAll(/^\| `([\w-]+)` +\| (.+?) +\|/gm)].map((m) => [m[1], m[2]]),
+  )
+  for (const [kind, message] of Object.entries(TODO_MESSAGES)) expect(rows.get(kind)).toBe(message)
 })

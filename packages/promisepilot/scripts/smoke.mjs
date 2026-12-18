@@ -337,6 +337,23 @@ const checkObserve = async (m) => {
   assert.deepEqual(kinds().slice(-2), ['start:', 'finish:rejected'])
   // A throwing onEvent changes nothing.
   assert.equal(await m.observeLimiter(core.createLimiter(), brokenObserver).run(async () => 3), 3)
+  // A memoized call: a miss, then a hit; members are the original's.
+  const cache = await import(new URL('../dist/cache.js', import.meta.url).href)
+  events.length = 0
+  const get = m.observeMemoized(
+    cache.memoizeAsync(async (id) => `user ${id}`),
+    onEvent,
+  )
+  assert.equal(await get(1), 'user 1')
+  assert.equal(await get(1, new AbortController().signal), 'user 1')
+  assert.deepEqual(
+    events.map((e) => e.attributes['promisepilot.cache.result'] ?? e.type),
+    ['miss', 'finish', 'hit', 'finish'],
+  )
+  assert.equal(get.status(1), 'fresh')
+  assert.equal(get.size, 1)
+  get.clear()
+  assert.equal(get.size, 0)
 }
 const checkFetch = async (m) => {
   // A fake `fetch`: no network on CI runners.

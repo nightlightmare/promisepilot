@@ -33,10 +33,24 @@ const versionsLine = ({ node, versions }) =>
     .map(([name, version]) => `\`${name}\` ${version}`)
     .join(', ')}; promisepilot from this commit's build.`
 
+/**
+ * A composition count; "—" for a library with no signal in a job whose other rows compose; empty
+ * for a job without a composition scenario.
+ */
+const compositionCell = (lib, r, composed) => {
+  if (lib.composition) return `${r.composition.passed}/${COMPOSITION_PARTS}`
+  return composed.has(lib.job) && lib.signal === 'none' ? '—' : ''
+}
+
+/** Memoize rows run their own waiting and composition scenarios (`kind: 'shared'`, `'latest'`). */
+const isShared = (lib) => lib.waiting?.kind === 'shared'
+const isLatest = (lib) => lib.composition?.kind === 'latest'
+
 /** The README block: one row per job and library. */
 export function renderReadme(data) {
   const { libraries, sizes, results } = data
   const notes = footnotes(libraries)
+  const composed = new Set(libraries.filter((lib) => lib.composition).map((lib) => lib.job))
   const rows = libraries.map((lib) => {
     const r = results[lib.id]
     const none = lib.signal === 'none'
@@ -47,7 +61,7 @@ export function renderReadme(data) {
       SIGNAL[lib.signal] + (lib.note ? notes.get(lib.note) : ''),
       none ? '—' : mark(r.waiting.pass),
       none ? '—' : String(r.listeners.left),
-      lib.composition ? `${r.composition.passed}/${COMPOSITION_PARTS}` : '',
+      compositionCell(lib, r, composed),
     ]
   })
   return [
@@ -69,9 +83,9 @@ export function renderReadme(data) {
     '',
     '- **Size**: min+gzip of the typical import, bundled by `size-limit`.',
     '- **`AbortSignal`**: whether a call takes a signal, or only the function or queue it goes through.',
-    '- **Abort while waiting**: an abort during a queue, rate-limit, backoff or debounce wait rejects before the wait ends, the task never runs, and the next task still runs.',
+    '- **Abort while waiting**: an abort during a queue, rate-limit, backoff or debounce wait rejects before the wait ends, the task never runs, and the next task still runs. Memoize: one of two callers sharing a call aborts; it rejects at once, and the other still gets the value.',
     '- **Listeners left**: `abort` listeners left on one long-lived signal after 10 000 operations.',
-    '- **Composition** (concurrency rows): retry around a limited call of the same family; how many of the backoff, the queued attempt and the running attempt one outer abort stops.',
+    '- **Composition**: concurrency rows: retry around a limited call of the same family; how many of the backoff, the queued attempt and the running attempt one outer abort stops. Memoize: `latest` around the memoized function; whether a newer call rejects the older caller at once, leaves a call another caller still waits for running, and cancels a call nobody waits for any more.',
     '- **—**: no signal for the operation.',
     '',
     ...[...notes].map(([note, sup]) => `${sup} ${note}`).flatMap((line) => [line, '']),
@@ -86,6 +100,7 @@ export function renderDetails(data) {
   const { libraries, sizes, results, entries, entrySource, constants } = data
   const { WAIT, ABORT_AT, OPERATIONS } = constants
   const notes = footnotes(libraries)
+  const latestJobs = new Set(libraries.filter(isLatest).map((lib) => lib.job))
   const note = (lib) => (lib.note ? notes.get(lib.note) : '')
   const measured = (key) => libraries.filter((lib) => results[lib.id][key])
   const skipped = (key) =>
@@ -136,22 +151,51 @@ export function renderDetails(data) {
         'Result',
       ],
       ['left', 'left', 'center', 'center', 'center', 'center'],
-      measured('waiting').map((lib) => {
-        const w = results[lib.id].waiting
-        return [
-          lib.job,
-          lib.name,
-          mark(w.rejectsEarly),
-          mark(w.skipped),
-          mark(w.nextRuns),
-          mark(w.pass),
-        ]
-      }),
+      measured('waiting')
+        .filter((lib) => !isShared(lib))
+        .map((lib) => {
+          const w = results[lib.id].waiting
+          return [
+            lib.job,
+            lib.name,
+            mark(w.rejectsEarly),
+            mark(w.skipped),
+            mark(w.nextRuns),
+            mark(w.pass),
+          ]
+        }),
+    ),
+    '',
+    `Memoize: two callers share one call of a function that takes ${WAIT} ms, and the first caller's signal aborts ${ABORT_AT} ms in. It passes when that caller rejects before the call ends, the call goes on (called once, its signal not aborted), and the other caller gets its value.`,
+    '',
+    table(
+      [
+        'Job',
+        'Library',
+        'Aborted caller rejects at once',
+        'Shared call goes on',
+        'Other caller gets the value',
+        'Result',
+      ],
+      ['left', 'left', 'center', 'center', 'center', 'center'],
+      measured('waiting')
+        .filter(isShared)
+        .map((lib) => {
+          const w = results[lib.id].waiting
+          return [
+            lib.job,
+            lib.name,
+            mark(w.rejectsEarly),
+            mark(w.callGoesOn),
+            mark(w.otherGetsValue),
+            mark(w.pass),
+          ]
+        }),
     ),
     '',
     '### Listeners left',
     '',
-    `${code('scenarios.mjs')} (\`listenersLeft\`), the spec §6.3 method: \`AbortSignal.prototype.addEventListener\` and \`removeEventListener\` are wrapped to count \`abort\` listeners on one long-lived signal while ${OPERATIONS.toLocaleString('en-US').replace(',', ' ')} operations that all succeed use it; the table shows the counts once they settled. Retry: sequential calls. Concurrency: concurrent tasks at concurrency 4. Rate limit: concurrent calls, 1000 starts per 10 ms. Debounce: bursts of 100 calls with a 1 ms wait. Not measured (no signal): ${uniqueSkipped('listeners')}.`,
+    `${code('scenarios.mjs')} (\`listenersLeft\`), the spec §6.3 method: \`AbortSignal.prototype.addEventListener\` and \`removeEventListener\` are wrapped to count \`abort\` listeners on one long-lived signal while ${OPERATIONS.toLocaleString('en-US').replace(',', ' ')} operations that all succeed use it; the table shows the counts once they settled. Retry: sequential calls. Concurrency: concurrent tasks at concurrency 4. Rate limit: concurrent calls, 1000 starts per 10 ms. Debounce: bursts of 100 calls with a 1 ms wait. Memoize: bursts of 100 concurrent calls over 10 new keys (each key one call, joined by nine callers). Not measured (no signal): ${uniqueSkipped('listeners')}.`,
     '',
     table(
       ['Job', 'Library', '`abort` added', 'Removed', 'Left'],
@@ -169,16 +213,46 @@ export function renderDetails(data) {
     table(
       ['Family', 'Backoff', 'Queued attempt', 'Running attempt', 'Stopped'],
       ['left', 'center', 'center', 'center', 'center'],
-      measured('composition').map((lib) => {
-        const c = results[lib.id].composition
-        return [
-          lib.composition.family,
-          mark(c.stopsBackoff),
-          mark(c.stopsQueued),
-          mark(c.stopsRunning),
-          `${c.passed}/${COMPOSITION_PARTS}`,
-        ]
-      }),
+      measured('composition')
+        .filter((lib) => !isLatest(lib))
+        .map((lib) => {
+          const c = results[lib.id].composition
+          return [
+            lib.composition.family,
+            mark(c.stopsBackoff),
+            mark(c.stopsQueued),
+            mark(c.stopsRunning),
+            `${c.passed}/${COMPOSITION_PARTS}`,
+          ]
+        }),
+    ),
+    '',
+    `Memoize: \`latest\` (from \`promisepilot/timing\`) around the memoized function, which hands each call a signal of its own as the last argument. Older caller: a newer call rejects the older caller before its call ends. Shared call: another caller waits for the older caller's key with no signal; passes when that call is not cancelled and the other caller gets its value. Unshared call: the older caller was the only one waiting for its key; passes when that call's signal aborts. Not measured (no signal): ${libraries
+      .filter((lib) => latestJobs.has(lib.job) && !lib.composition && lib.signal === 'none')
+      .map((lib) => `${lib.name}${note(lib)}`)
+      .join(', ')}.`,
+    '',
+    table(
+      [
+        'Function',
+        'Older caller rejects',
+        'Shared call goes on',
+        'Unshared call cancelled',
+        'Stopped',
+      ],
+      ['left', 'center', 'center', 'center', 'center'],
+      measured('composition')
+        .filter(isLatest)
+        .map((lib) => {
+          const c = results[lib.id].composition
+          return [
+            lib.composition.family,
+            mark(c.olderRejects),
+            mark(c.sharedGoesOn),
+            mark(c.unsharedCancelled),
+            `${c.passed}/${COMPOSITION_PARTS}`,
+          ]
+        }),
     ),
     '',
     '### Notes',

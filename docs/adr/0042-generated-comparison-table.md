@@ -79,3 +79,22 @@ Decisions taken while building `bench/compare/`, within the decision above:
   counts, which patch `AbortSignal.prototype`, run one at a time.
 - A change of promisepilot's own size also makes `--check` fail: run `compare --write` in the PR
   that changes it.
+
+## Implementation notes (issue #61, the memoize row)
+
+- **Its own scenarios.** A memoizer has no queue or backoff to wait in, so the memoize row's
+  "abort while waiting" is the wait for a shared call: two callers share a call of 500 ms, the
+  first one's signal aborts 50 ms in; it passes when that caller rejects at once, the call goes on
+  (called once, its signal not aborted) and the other caller gets the value. Its composition is
+  `latest(memoizeAsync(fn))` (stage-4 Q64 names only retry around a limiter): of three parts, a
+  newer call rejects the older caller at once, a call another caller still waits for goes on, and
+  a call nobody waits for any more is cancelled. The count stays out of three like the
+  concurrency rows. `docs/benchmarks.md` gets separate tables for both, with their own columns.
+- **Listeners left** for memoize: 100 bursts of 100 concurrent calls over 10 new keys (a miss and
+  nine joins per key), all on one signal.
+- **`p-memoize` reads "no"** in the `AbortSignal` column with a footnote, like `p-limit`, and "—"
+  in the other three behaviour columns, its composition cell included (issue #61). A composition
+  cell is "—" only where the job has a composition scenario and the library takes no signal;
+  jobs without one keep an empty cell. Run through `latest` anyway, `p-memoize` keys the call on
+  its first argument and hands `latest`'s signal to the shared call, so the newer call cancels it
+  for the other caller: there is no per-caller signal to measure.

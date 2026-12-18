@@ -182,3 +182,7 @@
 - **Waiter**: a caller of a memoized function waiting for the key's call in flight (it started the
   call or joined it). A waiter whose signal aborts leaves at once; the call is cancelled when its
   last waiter leaves. Callers without a signal never leave.
+- **Cache result**: the `promisepilot.cache.result` attribute of an observed memoized call's
+  `start` event (`observeMemoized`), read from `status` just before the call: `hit` (fresh value),
+  `stale` (stale value served, refresh started), `join` (joins the key's call in flight) or `miss`
+  (calls `fn`; also when the key cannot be computed).

@@ -35,3 +35,18 @@ primitives: observers wrap a primitive or an instance and return a drop-in repla
 `otelObserver` turns memoized calls into spans with a hit/stale/join/miss attribute without
 changes. `status` is public API because the observer needs it. Computing `status` costs one extra
 `key(...args)` per observed call. Apps that import only `memoizeAsync` carry no event code.
+
+## Implementation notes (`observeMemoized`)
+
+- The drop-in is a `Proxy` over the memoized function with only an `apply` trap, not ADR 36's
+  `delegate`: there is no member to replace, so every property (methods and the `size` getter) is
+  read from the original as is, and `size` stays live. `this` is not forwarded, as by
+  `memoizeAsync` itself.
+- `status` gets the call's arguments without a trailing `AbortSignal` (the same
+  `instanceof AbortSignal` test as `memoizeAsync`).
+- When `status` throws (a key that cannot be computed), the result is `miss` and the call goes on
+  unchanged: it rejects with the key's error, as it would unobserved, and `finish` reports it. The
+  observer never throws synchronously where the memoized function would not.
+- `finish` carries `promisepilot.attempts: 0`, as every operation without attempts does (a call
+  an open breaker refuses).
+- Measured: `observeMemoized()` 843 B, `./observe` whole 2.76 kB, within the budgets above.

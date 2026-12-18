@@ -1,6 +1,6 @@
 import type { ASTPath } from 'jscodeshift'
 import { literalValue, nameOf, plainArguments, propertyKey, type Node } from '../lib/ast'
-import { addTodo, parseExpression, readsOwn, type Context } from '../lib/context'
+import { addTodo, parseExpression, readsThisOrArguments, type Context } from '../lib/context'
 import type { Pass, PassInput } from './pass'
 
 /**
@@ -105,5 +105,5 @@ function isExactFunction(ctx: Context, path: ASTPath<Node>): boolean {
       p.type !== 'RestElement' &&
       p.name !== 'this',
   )
-  return fixed && (arrow || (!readsOwn(ctx, path, 'this') && !readsOwn(ctx, path, 'arguments')))
+  return fixed && !readsThisOrArguments(ctx, fn)
 }

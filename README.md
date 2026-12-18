@@ -391,11 +391,17 @@ Because the memoized function keeps `fn`'s shape, `latest(getUser)` and
 `instanceof AbortSignal` (a signal from another realm, such as an iframe, is an ordinary argument)
 and is never part of the key.
 
+Against `p-memoize`, which takes no signal, the [Comparison](#comparison) measures the memoize row:
+size, a caller that aborts while sharing a call, listeners left on a long-lived signal, and
+`latest(memoizeAsync(fn))`.
+
 **Invalidation.** `getUser.delete('42')` forgets a key and `getUser.clear()` forgets them all:
 callers already waiting still get the call in flight, its result is not stored, and the next call
 starts afresh. `getUser.status('42')` tells what a call would do (`'fresh'`, `'stale'`, `'pending'`
 for joining a call in flight, `undefined` for calling `fn`) without counting as use;
-`getUser.size` counts live entries.
+`getUser.size` counts live entries. To see hit rates in logs or traces, wrap it with
+[`observeMemoized`](#observability): every call then reports whether it was a hit, stale, a join
+or a miss.
 
 > **On a server, a memoized function at module scope is shared by every request.** Make sure the
 > key includes whatever separates users (a tenant or user id, an auth scope), or create the
@@ -555,25 +561,27 @@ when what they describe ends, with its measured `promisepilot.duration_ms`; `tim
 | `observeLimiter(limiter, observer, opts?)`    | one, when `fn` starts                       | `queue`: from `run` to the start of `fn`      |
 | `observeKeyedLimiter(keyed, observer, opts?)` | as the limiter; `get(key)` is observed too  | `queue`                                       |
 | `observeBreaker(breaker, observer, opts?)`    | one; none when the breaker refuses the call | none                                          |
+| `observeMemoized(memoized, observer, opts?)`  | none                                        | none                                          |
 
 Attributes are flat strings, numbers and booleans, ready for any OpenTelemetry API:
 
-| Attribute                    | On                            | Value                                                                 |
-| ---------------------------- | ----------------------------- | --------------------------------------------------------------------- |
-| `promisepilot.source`        | every event                   | `retry`, `hedge`, `limiter`, `keyed_limiter`, `breaker` (and `fetch`) |
-| `promisepilot.name`          | every event                   | the observer's `name` option, if given                                |
-| `promisepilot.key`           | every event (keyed limiter)   | `keyAttribute(key)`, only if you give one: keys may be personal data  |
-| `promisepilot.breaker.state` | `start` (breaker)             | the state at the call                                                 |
-| `promisepilot.wait.kind`     | `wait`                        | `queue` or `backoff`                                                  |
-| `promisepilot.attempt`       | `attempt`                     | 1-based attempt number                                                |
-| `promisepilot.attempts`      | `finish`                      | attempts started                                                      |
-| `promisepilot.duration_ms`   | `wait`, `attempt`, `finish`   | measured duration (`finish`: since `start`)                           |
-| `promisepilot.outcome`       | `attempt`, `finish`           | `success`, `error`, `aborted`, `timeout` or `rejected`                |
-| `error.type`                 | failed `attempt` and `finish` | the error's `name`, or a thrown `Response`'s status (`'503'`)         |
-| `http.request.method`        | `start` (fetch)               | upper-case method                                                     |
-| `server.address`             | `start` (fetch)               | host name of the URL (never the full URL)                             |
-| `server.port`                | `start` (fetch)               | port, `443`/`80` by default                                           |
-| `http.response.status_code`  | `attempt`, `finish` (fetch)   | status of the response, when one arrived                              |
+| Attribute                    | On                            | Value                                                                     |
+| ---------------------------- | ----------------------------- | ------------------------------------------------------------------------- |
+| `promisepilot.source`        | every event                   | `retry`, `hedge`, `limiter`, `keyed_limiter`, `breaker`, `cache`, `fetch` |
+| `promisepilot.name`          | every event                   | the observer's `name` option, if given                                    |
+| `promisepilot.key`           | every event (keyed limiter)   | `keyAttribute(key)`, only if you give one: keys may be personal data      |
+| `promisepilot.breaker.state` | `start` (breaker)             | the state at the call                                                     |
+| `promisepilot.cache.result`  | `start` (cache)               | `hit`, `stale`, `join` or `miss`, from `status` before the call           |
+| `promisepilot.wait.kind`     | `wait`                        | `queue` or `backoff`                                                      |
+| `promisepilot.attempt`       | `attempt`                     | 1-based attempt number                                                    |
+| `promisepilot.attempts`      | `finish`                      | attempts started                                                          |
+| `promisepilot.duration_ms`   | `wait`, `attempt`, `finish`   | measured duration (`finish`: since `start`)                               |
+| `promisepilot.outcome`       | `attempt`, `finish`           | `success`, `error`, `aborted`, `timeout` or `rejected`                    |
+| `error.type`                 | failed `attempt` and `finish` | the error's `name`, or a thrown `Response`'s status (`'503'`)             |
+| `http.request.method`        | `start` (fetch)               | upper-case method                                                         |
+| `server.address`             | `start` (fetch)               | host name of the URL (never the full URL)                                 |
+| `server.port`                | `start` (fetch)               | port, `443`/`80` by default                                               |
+| `http.response.status_code`  | `attempt`, `finish` (fetch)   | status of the response, when one arrived                                  |
 
 Outcomes are classified by the error's `name`: `AbortError` is `aborted`, `TimeoutError` is
 `timeout`, `BreakerOpenError` and `QueueClearedError` (refused without running) are `rejected`,
@@ -951,9 +959,9 @@ whenever a hedge is scheduled. Failed and aborted calls record nothing.
 
 ### `promisepilot/observe`
 
-Exports `observeRetry`, `observeHedge`, `observeLimiter`, `observeKeyedLimiter`, `observeBreaker`
-and the `PilotEvent`, `PilotAttributes`, `OnEvent`, `Observer`, `AttemptInfo` and `ObserveOptions`
-types. It is not re-exported from `promisepilot`. See [Observability](#observability) for the event
+Exports `observeRetry`, `observeHedge`, `observeLimiter`, `observeKeyedLimiter`, `observeBreaker`,
+`observeMemoized` and the `PilotEvent`, `PilotAttributes`, `OnEvent`, `Observer`, `AttemptInfo`
+and `ObserveOptions` types. It is not re-exported from `promisepilot`. See [Observability](#observability) for the event
 model.
 
 ```ts
@@ -993,6 +1001,24 @@ and every other member, getters included, is the instance's own. `observeKeyedLi
   emit `start` and `finish` only.
 - An attempt still running when its operation settles (a running limiter task whose signal aborts,
   a hedge loser) ends with it; its late result is ignored.
+
+#### `observeMemoized(memoized, observer, opts?)`
+
+Returns a drop-in `MemoizedFn` (from [`promisepilot/cache`](#promisepilotcache)) of the same type:
+every call is an operation with source `cache` and no attempts or waits. Its `start` carries
+`promisepilot.cache.result`, read from `memoized.status(...args)` just before the call (without the
+caller signal): `'fresh'` → `hit`, `'stale'` → `stale`, `'pending'` → `join`, `undefined` → `miss`
+(also when the key cannot be computed: the call then rejects with that error). `finish` carries the
+outcome and duration; a caller abort, or an already aborted signal, finishes `aborted`. Background
+refreshes are not reported (no caller waits for them). `delete`, `clear`, `status` and a live
+`size` are the original's. It does not import `memoizeAsync`.
+
+```ts
+import { memoizeAsync } from 'promisepilot/cache'
+import { observeMemoized } from 'promisepilot/observe'
+
+const getUser = observeMemoized(memoizeAsync(fetchUser, { ttl: 60_000 }), log, { name: 'users' })
+```
 
 ### `promisepilot/distributed`
 
@@ -1124,7 +1150,7 @@ The clock yields to the real event loop (`setImmediate`, or `setTimeout(0)` wher
 npx @promisepilot/migrate src
 ```
 
-[`@promisepilot/migrate`](https://github.com/nightlightmare/promisepilot/tree/main/packages/migrate#readme) is a codemod (on jscodeshift) that rewrites `p-debounce` and `p-throttle` code to promisepilot; `p-retry` and `p-limit` follow. It rewrites a construct only when the result behaves the same, writes old defaults out explicitly, and leaves everything else as it was with a `// TODO(promisepilot-migrate): …` comment, so nothing changes behaviour silently. Commit first (it refuses to write to a dirty git tree), try `--dry`, then install `promisepilot`, run your formatter and resolve the TODOs its summary lists.
+[`@promisepilot/migrate`](https://github.com/nightlightmare/promisepilot/tree/main/packages/migrate#readme) is a codemod (on jscodeshift) that rewrites `p-retry`, `p-throttle` and `p-debounce` code to promisepilot; `p-limit` follows. It rewrites a construct only when the result behaves the same, writes old defaults out explicitly, and leaves everything else as it was with a `// TODO(promisepilot-migrate): …` comment, so nothing changes behaviour silently. Commit first (it refuses to write to a dirty git tree), try `--dry`, then install `promisepilot`, run your formatter and resolve the TODOs its summary lists.
 
 promisepilot is an independent library, not a fork or a drop-in replacement of the packages below. Its functions cover the same jobs with different defaults and a shared cancellation model, so moving over is mostly mechanical but worth a look at the notes.
 
@@ -1172,6 +1198,8 @@ await retry(({ attempt, signal }) => getReport(attempt, { signal }), {
 | rejects with the last error                    | rejects with `RetryError` (`attempts`, last error as `cause`) when retries run out            |
 
 Other differences: promisepilot retries every error unless `shouldRetry` says otherwise (p-retry never retries non-network `TypeError`s; use `shouldRetry: retryOn.network()` for network errors only), honours `Retry-After`, and has `attemptTimeout`. `retryable(fn, opts)` wraps a function once instead of calling `pRetry` at every call site.
+
+`npx @promisepilot/migrate --only p-retry src` does this rewrite, writing p-retry's defaults out (`retries: 10, minDelay: 1000, maxDelay: Infinity, jitter: 'none'`) so the delays stay the same; its [README](https://github.com/nightlightmare/promisepilot/tree/main/packages/migrate#p-retry) lists every mapping and TODO.
 
 ### From `p-limit`
 
@@ -1261,12 +1289,14 @@ measurement; the scenarios are in
 | Rate limit  | `bottleneck`                          | 14.61 kB (light: 6.95 kB) | no²           |          —          |              — |             |
 | Debounce    | promisepilot `debounceAsync`          |                   0.78 kB | no⁴           |          —          |              — |             |
 | Debounce    | `p-debounce`                          |                   0.59 kB | per instance⁵ |          ✗          |              0 |             |
+| Memoize     | promisepilot `memoizeAsync`           |                   0.96 kB | per call      |          ✓          |              0 |     3/3     |
+| Memoize     | `p-memoize`                           |                   0.85 kB | no⁶           |          —          |              — |      —      |
 
 - **Size**: min+gzip of the typical import, bundled by `size-limit`.
 - **`AbortSignal`**: whether a call takes a signal, or only the function or queue it goes through.
-- **Abort while waiting**: an abort during a queue, rate-limit, backoff or debounce wait rejects before the wait ends, the task never runs, and the next task still runs.
+- **Abort while waiting**: an abort during a queue, rate-limit, backoff or debounce wait rejects before the wait ends, the task never runs, and the next task still runs. Memoize: one of two callers sharing a call aborts; it rejects at once, and the other still gets the value.
 - **Listeners left**: `abort` listeners left on one long-lived signal after 10 000 operations.
-- **Composition** (concurrency rows): retry around a limited call of the same family; how many of the backoff, the queued attempt and the running attempt one outer abort stops.
+- **Composition**: concurrency rows: retry around a limited call of the same family; how many of the backoff, the queued attempt and the running attempt one outer abort stops. Memoize: `latest` around the memoized function; whether a newer call rejects the older caller at once, leaves a call another caller still waits for running, and cancels a call nobody waits for any more.
 - **—**: no signal for the operation.
 
 ¹ `p-limit` takes no signal; `limit.clearQueue()` drops every queued task.
@@ -1279,7 +1309,9 @@ measurement; the scenarios are in
 
 ⁵ `p-debounce` takes one signal per debounced function: aborting it rejects every waiting call, and every later call rejects at once.
 
-Node 24; `bottleneck` 2.19.5, `p-debounce` 6.0.0, `p-limit` 7.3.3, `p-queue` 10.0.0, `p-retry` 9.0.0, `p-throttle` 8.1.1; promisepilot from this commit's build. Method and details: [docs/benchmarks.md](./docs/benchmarks.md#comparison).
+⁶ `p-memoize` takes no signal: a caller cannot leave a shared call, and the call is never cancelled; `pMemoizeClear(memoized)` empties the cache.
+
+Node 24; `bottleneck` 2.19.5, `p-debounce` 6.0.0, `p-limit` 7.3.3, `p-memoize` 9.0.0, `p-queue` 10.0.0, `p-retry` 9.0.0, `p-throttle` 8.1.1; promisepilot from this commit's build. Method and details: [docs/benchmarks.md](./docs/benchmarks.md#comparison).
 <!-- comparison:end -->
 
 ## Benchmarks

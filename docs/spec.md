@@ -436,7 +436,7 @@ packages/promisepilot/
 - AIMD: with random `min`, `max`, `decrease` and sequences of successes, overload errors and other errors, the limit stays in `[min, max]`, no task starts while `concurrency` tasks already run, and a burst of concurrent overload errors decreases the limit exactly once.
 - Hedge: with random delays, `maxHedges` and attempt durations and outcomes, attempts start exactly at multiples of `delay` while the race is open, the earliest success wins (the primary's error when all fail), exactly the attempts still in flight are aborted, and no timer is left.
 - For `latest`, with random sequences of calls and response times, the final value always corresponds to the last call.
-- Observers (stage 3): with random operations (outcomes, waits, aborts), every `start` has exactly one `finish`, ids are unique, attempts are numbered 1..n, the events of one operation are in time order, and the observed result equals the unobserved one.
+- Observers (stage 3): with random operations (outcomes, waits, aborts), every `start` has exactly one `finish`, ids are unique, attempts are numbered 1..n, the events of one operation are in time order, and the observed result equals the unobserved one. Since stage 4 the operations include `observeMemoized` calls over shared keys: each `start` carries a cache result, there are no attempts, and a `hit` or `stale` finishes in 0 ms.
 - `createFetch` (stage 3): with random sequences of statuses, network errors and timeouts, attempts ≤ `retries + 1`, a method outside `retry.methods` is attempted once, every retried response body is cancelled, and the call settles exactly once as specified.
 - Distributed limiter (stage 3): with N simulated processes sharing one `memoryRateStore` and random arrivals and aborts, no window of `interval` ms holds more than `limit` starts, every task settles once, and no timer is left.
 - `memoizeAsync` (stage 4), against a reference model: with random calls over a few keys, outcomes, durations, caller aborts, `delete`, `clear` and clock advances, at most one call of `fn` is in flight per key; a caller gets a value `fn` produced for its key that settled at most `ttl + staleWhileRevalidate` ms earlier, or an error from a call it waited on; every caller settles once; a shared signal aborts exactly when its last waiter left or its unwaited key was deleted; settled entries never exceed `maxKeys` after a call; no timer is pending.
@@ -446,7 +446,7 @@ packages/promisepilot/
 - Listener leak test: wrap `AbortSignal.prototype.addEventListener` and `removeEventListener` with a counter, run 10 000 operations with one long-lived signal; the difference must be 0.
 - Unhandled rejections test: a global `unhandledRejection` handler fails the test. All cancellation paths are covered.
 - Memory test (Node, `--expose-gc`): after 100 000 tasks through the limiter, the heap returns to its initial level ±5 %; the same after 100 000 tasks over 25 000 keys of a keyed limiter, all of them dropped; the same for the distributed limiter's per-key queues and `@promisepilot/otel`'s open-span map (stage 3).
-- The listener-leak and unhandled-rejection tests also cover `createFetch` (with native `AbortSignal.any`), the distributed limiter and every observer (stage 3), and `memoizeAsync` with failed and cancelled refreshes and cancelled shared calls (stage 4); the memory test also runs 100 000 distinct keys through `memoizeAsync` with `maxKeys: 1000`.
+- The listener-leak and unhandled-rejection tests also cover `createFetch` (with native `AbortSignal.any`), the distributed limiter and every observer (stage 3, `observeMemoized` since stage 4), and `memoizeAsync` with failed and cancelled refreshes and cancelled shared calls (stage 4); the memory test also runs 100 000 distinct keys through `memoizeAsync` with `maxKeys: 1000`.
 
 ### 6.4 Compatibility and CI
 
@@ -842,9 +842,9 @@ drop-in replacement; primitives get no `onEvent` option (ADR 31).
   they describe ends, with its measured duration. Waits of 0 ms and waits cut by an abort are not
   reported.
 - Attributes are flat strings, numbers and booleans: `promisepilot.source` (`retry`, `hedge`,
-  `limiter`, `keyed_limiter`, `breaker`, `fetch`), `promisepilot.name`, `promisepilot.attempt`,
+  `limiter`, `keyed_limiter`, `breaker`, `fetch`, `cache` since stage 4), `promisepilot.name`, `promisepilot.attempt`,
   `promisepilot.attempts`, `promisepilot.duration_ms`, `promisepilot.outcome`,
-  `promisepilot.wait.kind` (`queue`, `backoff`), `promisepilot.breaker.state`, `promisepilot.key`
+  `promisepilot.wait.kind` (`queue`, `backoff`), `promisepilot.breaker.state`, `promisepilot.cache.result` (stage 4), `promisepilot.key`
   (only with `keyAttribute`), `error.type` (the error's `name`, or a thrown response's status), and
   for fetch `http.request.method`, `server.address`, `server.port`, `http.response.status_code`.
 - Outcomes: `success`, `error`, `aborted` (`AbortError`), `timeout` (`TimeoutError`), `rejected`
@@ -1010,13 +1010,16 @@ Not re-exported from the root.
   an integer ≥ 1 or `Infinity`; `RangeError`). `this` is not forwarded; a recursive call with the
   same key never settles. `dedupe` is unchanged. The README warns that a module-level memoized
   function on a server is shared by every request.
-- `observeMemoized(memoized, observer, opts?)` in `promisepilot/observe`: a drop-in; each call is
-  an operation with source `cache` whose `start` carries `promisepilot.cache.result` (`hit`,
-  `stale`, `join`, `miss`, from `status` before the call), then one `finish`; background
-  refreshes are not reported.
+- `observeMemoized(memoized, observer, opts?)` in `promisepilot/observe` (implemented): a
+  drop-in (a `Proxy` with an `apply` trap; every member is the original's, so `size` stays live);
+  each call is an operation with source `cache` whose `start` carries `promisepilot.cache.result`
+  (`hit`, `stale`, `join`, `miss`, from `status` before the call, without the caller signal), then
+  one `finish`; background refreshes are not reported. A key that cannot be computed is a `miss`
+  and the call rejects as unobserved (ADR 40).
 - Budgets: `memoizeAsync()` ≤ 0.95 kB (measured 0.95 kB; 0.9 kB in ADR 40), `./cache` whole
   ≤ 1.0 kB (0.98 kB; was 0.95 kB), raised in ADR 43 after compaction; `observeMemoized()`
-  ≤ 0.85 kB, `./observe` whole ≤ 2.85 kB (was 2.65 kB); the root budget is unchanged.
+  ≤ 0.85 kB (measured 0.84 kB), `./observe` whole ≤ 2.85 kB (2.76 kB; was 2.65 kB); the root
+  budget is unchanged.
 - Compared with `p-memoize` 9: the same "rejections never cached" and concurrent sharing; a
   different default key; `clear` and `delete` as methods; no pluggable or async storage,
   `shouldCache` or decorator in `0.3.0` (addable later); added TTL, stale-while-revalidate,
@@ -1026,8 +1029,8 @@ Not re-exported from the root.
 
 ADR 41. `npx @promisepilot/migrate [paths…]` (bin `promisepilot-migrate`, `packages/migrate`)
 rewrites `p-retry`, `p-limit`, `p-throttle` and `p-debounce` usage. **The package (CLI, shared
-transform machinery) and the `p-debounce` and `p-throttle` passes are implemented; the `p-retry`
-and `p-limit` passes are not yet** (files that load only those are skipped).
+transform machinery) and the `p-retry`, `p-throttle` and `p-debounce` passes are implemented; the
+`p-limit` pass is not yet** (files that load only it are skipped).
 
 - **Exact or TODO**: a construct is rewritten only when the result behaves the same; otherwise it
   stays with `// TODO(promisepilot-migrate): <reason and fix>` on its statement. A limiter or
@@ -1036,8 +1039,11 @@ and `p-limit` passes are not yet** (files that load only those are skipped).
   every call are printed once in the summary. Idempotent.
 - **Mappings** (full tables in `docs/design/stage-4.md` Q46–Q49): `pRetry`/`makeRetriable` →
   `retry`/`retryable` with renamed options (`minTimeout` → `minDelay`, `maxTimeout` →
-  `maxDelay`, `randomize` → `jitter`, `maxRetryTime` → `totalTimeout` + TODO), the attempt number
-  as `{ attempt }`, `AbortError` → `StopRetry` (+ TODO); `pLimit(n)` → `createLimiter({
+  `maxDelay`, `randomize` → `jitter` (`true` + TODO: the spread differs), `maxRetryTime` →
+  `totalTimeout` + TODO), the attempt number as `{ attempt }` (a non-inline input `f` as
+  `({ attempt }) => f(attempt)`, + TODO when `f` is not a name or property chain), `AbortError` →
+  `StopRetry` (+ TODO), `maxDelay: 2147483647` in place of `Infinity` when a delay could pass
+  `setTimeout`'s limit, which p-retry capped at (ADR 41); `pLimit(n)` → `createLimiter({
   concurrency: n })` with `limit(fn, ...args)` → `limit.run(() => fn(...args))`, `activeCount` →
   `pending`, `pendingCount` → `size`, `clearQueue()` → `clear()`, `concurrency = n` →
   `setConcurrency(n)`, `limit.map` → `Promise.all(Array.from(items, …limit.run…))`,
@@ -1078,8 +1084,9 @@ library: size, `AbortSignal`, abort while waiting, listeners left, composition) 
 tables in `docs/benchmarks.md` between `<!-- comparison:start -->`/`<!-- comparison:end -->`
 markers; CI fails when they are stale. Only measured cells; README prose claims nothing the table
 does not show. **The comparison is implemented** (`pnpm --filter promisepilot compare`, CI's
-`check` job runs `--check`); the `p-memoize` row follows `promisepilot/cache`, and the bottleneck
-throughput case is a separate slice.
+`check` job runs `--check`), including the `p-memoize` row (issue #61: a caller that aborts while
+sharing a call, listeners on a long-lived signal, and `latest(memoizeAsync(fn))` as its
+composition); the bottleneck throughput case is a separate slice.
 
 ### Metrics
 

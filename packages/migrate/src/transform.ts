@@ -6,11 +6,12 @@ import { parseOnly, type Library } from './lib/libraries'
 import { findSources, importedLibraries, isTypeUse, references } from './lib/sources'
 import { findTodos, TODO_MESSAGES, type TodoLocation } from './lib/todo'
 import { pDebounce } from './passes/p-debounce'
+import { pRetry } from './passes/p-retry'
 import { pThrottle } from './passes/p-throttle'
 import type { Pass } from './passes/pass'
 
-/** The per-library passes, in `--only` order. Drafts 04–05 add `p-retry` and `p-limit`. */
-const PASSES: readonly Pass[] = [pThrottle, pDebounce]
+/** The per-library passes, in `--only` order. Draft 05 adds `p-limit`. */
+const PASSES: readonly Pass[] = [pRetry, pThrottle, pDebounce]
 
 /** One line of the `promisepilotLog` file: what the transform did to one file. */
 export interface FileRecord {
@@ -71,7 +72,10 @@ export default function transform(
   }
 
   const output = ctx.changed
-    ? matchSemicolons(root.toSource({ quote: ctx.quote == '"' ? 'double' : 'single' }), file.source)
+    ? matchSemicolons(
+        root.toSource({ quote: ctx.quote == '"' ? 'double' : 'single', wrapColumn: Infinity }),
+        file.source,
+      )
     : file.source
   const todos = findTodos(output)
   for (const todo of todos) {

@@ -80,7 +80,44 @@ Found while building the package and the `p-debounce` pass; each keeps the decis
 - **Release dry run.** `scripts/release.mjs --dry-run` now also prints a "skipped" line for each
   package still at `0.0.0`.
 
-## Amendment: the p-throttle pass (issue #57, 2026-12-18)
+## Amendment: the `p-retry` pass (issue #55, 2026-12-18)
+
+Found while building the `p-retry` pass; each keeps the "exact or TODO" intent of design Q46.
+
+- **`randomize: true` gets a TODO.** Q46 maps it to `jitter: 'full'` as if exact, but p-retry's
+  `randomize` waits 100–200 % of the delay and `'full'` waits 0–100 %. The rewrite is kept and
+  `retry-randomize` says so; a non-literal `randomize: x` becomes `jitter: x ? 'full' : 'none'`
+  with the same TODO.
+- **`maxDelay: Infinity` or `2147483647`.** `retry` accepts `maxDelay: Infinity`, and its delays
+  for the default 10 retries are p-retry's (a behaviour test runs both on fake timers for k = 0, 3
+  and 11 failures). p-retry caps every delay at `setTimeout`'s limit (2³¹ − 1 ms) and `retry` does
+  not (a longer timer fires at once), so `Infinity` (written or default) and a literal above the
+  cap become `2147483647` unless `retries`, `minTimeout`, `factor` and `randomize` are literals
+  whose longest delay stays below it.
+- **`maxRetryTime: Infinity`** is p-retry's default and is dropped, not mapped to `totalTimeout`.
+- **A non-inline `input` that is not a name or property chain** (`pRetry(makeFn(), …)`) gets the
+  `retry-input` TODO: `({ attempt }) => f(attempt)` evaluates `f` on every attempt, where p-retry
+  evaluated it once. A name or a property chain is rewritten without one; an inline function with
+  a default, destructured or second parameter, or one that reads `arguments`, is wrapped the
+  same way (p-retry passed exactly one argument, so this is exact).
+- **`makeRetriable` and `this`.** `makeRetriable` passed the wrapper's `this` on; `retryable` does
+  not. A method reference (`makeRetriable(client.get)`) or a `function` that reads `this` gets the
+  `retry-this` TODO; `makeRetriable<T>(…)` (its type argument does not fit `retryable`'s) stays
+  with `retry-other`.
+- **`shouldRetry`** is also rewritten as a method (`shouldRetry({ error }) {…}`) and with renamed
+  locals; without `error` in the pattern the first parameter is a fresh `_error`. A `function`
+  that reads `this` or `arguments` keeps the TODO (p-retry called it on the options object with
+  one argument).
+- **`AbortError` converts completely or not at all**, like a limiter: when one use is not a
+  `new AbortError(x)` with at most one argument or the right side of `instanceof` (a subclass,
+  say), every use keeps p-retry's class with the `retry-other` TODO, because a `throw new
+  AbortError()` left as it is would now be retried.
+- **Layout.** A multi-line options object is reprinted one property per line with the file's
+  indentation (relative to the line it starts on) and its trailing comma; any other stays on one
+  line. The transform prints with `wrapColumn: Infinity` so recast never breaks a long rewritten
+  line on its own.
+
+## Amendment: the `p-throttle` pass (issue #57, 2026-12-18)
 
 Found while building the `p-throttle` pass (design Q48); each keeps the decision's intent.
 

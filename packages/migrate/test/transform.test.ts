@@ -64,12 +64,12 @@ describe('reporting', () => {
     const log = join(temp, 'others.jsonl')
     const source = [
       "import pDebounce from 'p-debounce'",
-      "import pRetry from 'p-retry'",
-      'export const d = pDebounce(async () => pRetry(async () => 1), 1)',
+      "import pLimit from 'p-limit'",
+      'export const d = pDebounce(async () => pLimit(1)(async () => 1), 1)',
       '',
     ].join('\n')
     run('a.js', source, { promisepilotLog: log })
-    expect(JSON.parse(readFileSync(log, 'utf8')).imported).toEqual(['p-retry'])
+    expect(JSON.parse(readFileSync(log, 'utf8')).imported).toEqual(['p-limit'])
   })
 
   test('findTodos ignores TODO comments whose text was edited by hand', () => {
@@ -90,6 +90,23 @@ describe('options', () => {
     ['unknown names only: skipped', 'lodash', undefined],
   ])('only: %s', (_, only, output) => {
     expect(run('a.js', source, only === undefined ? {} : { only }).output).toBe(output)
+  })
+
+  test('only: each library converts only when listed', () => {
+    const both = [
+      "import pDebounce from 'p-debounce'",
+      "import pRetry from 'p-retry'",
+      'export const d = pDebounce(async () => pRetry(async () => 1), 1)',
+      '',
+    ].join('\n')
+    const retried =
+      "retry(async () => 1, { retries: 10, minDelay: 1000, maxDelay: Infinity, jitter: 'none' })"
+    const onlyRetry = run('a.js', both, { only: 'p-retry' }).output!
+    expect(onlyRetry).toContain(`pDebounce(async () => ${retried}, 1)`)
+    expect(onlyRetry).toContain("import { retry } from 'promisepilot'")
+    const onlyDebounce = run('a.js', both, { only: 'p-debounce' }).output!
+    expect(onlyDebounce).toContain('debounceAsync(async () => pRetry(async () => 1), 1)')
+    expect(run('a.js', both).output).toContain(`debounceAsync(async () => ${retried}, 1)`)
   })
 
   test('promisepilotParser forces a parser (flow for a .js file)', () => {

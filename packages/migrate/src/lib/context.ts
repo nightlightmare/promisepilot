@@ -64,23 +64,6 @@ export function removeStatement(ctx: Context, path: ASTPath<Node>): void {
   ctx.changed = true
 }
 
-/**
- * `true` when the `function` expression at `path` reads its own `this` or `arguments` (also inside
- * nested arrows, which share them).
- */
-export function readsOwn(ctx: Context, path: ASTPath<Node>, name: 'this' | 'arguments'): boolean {
-  const { j } = ctx
-  const fn = path.value
-  const own = (use: ASTPath) => {
-    let p = use.parent
-    while (p.value.type === 'ArrowFunctionExpression' || !j.Function.check(p.value)) p = p.parent
-    return p.value === fn
-  }
-  const uses =
-    name === 'this' ? j(path).find(j.ThisExpression) : j(path).find(j.Identifier, { name })
-  return uses.some(own)
-}
-
 /** The parser for a file (design Q52): `ts`/`tsx` by extension, `babel` for everything else. */
 export function parserFor(path: string): 'babel' | 'ts' | 'tsx' {
   if (/\.tsx$/i.test(path)) return 'tsx'
@@ -93,3 +76,22 @@ export function parserFor(path: string): 'babel' | 'ts' | 'tsx' {
  */
 export const matchSemicolons = (output: string, source: string): string =>
   /;[ \t]*$/m.test(source) ? output : output.replace(/;([ \t]*)$/gm, '$1')
+
+/**
+ * `true` when a `function` (expression, declaration or method) `fn` reads its own `this` or (with
+ * `args`) `arguments`, also from nested arrows. An arrow function has neither of its own: `false`.
+ */
+export function readsThisOrArguments(ctx: Context, fn: Node, args = true): boolean {
+  const { j } = ctx
+  if (fn.type === 'ArrowFunctionExpression') return false
+  const own = (use: ASTPath) => {
+    let p = use.parent
+    while (p.value.type === 'ArrowFunctionExpression' || !j.Function.check(p.value)) p = p.parent
+    return p.value === fn
+  }
+  const body = j(fn)
+  return (
+    body.find(j.ThisExpression).some(own) ||
+    (args && body.find(j.Identifier, { name: 'arguments' }).some(own))
+  )
+}

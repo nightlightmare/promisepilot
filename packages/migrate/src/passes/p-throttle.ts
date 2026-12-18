@@ -1,6 +1,6 @@
 import type { ASTPath } from 'jscodeshift'
 import { literalValue, nameOf, plainArguments, propertyKey, stringOf, type Node } from '../lib/ast'
-import { addTodo, parseExpression, readsOwn, type Context } from '../lib/context'
+import { addTodo, parseExpression, readsThisOrArguments, type Context } from '../lib/context'
 import { referencesTo } from '../lib/sources'
 import type { TodoKind } from '../lib/todo'
 import type { Pass, PassInput } from './pass'
@@ -84,7 +84,7 @@ function convertThrottle({ ctx, imports, binding }: PassInput, create: ASTPath<N
   for (const wrap of wraps) {
     wrap.value.callee = j.memberExpression(wrap.value.callee, j.identifier('wrap'))
     const fn = wrap.get('arguments', 0)
-    if (fn.value.type === 'FunctionExpression' && readsOwn(ctx, fn, 'this'))
+    if (fn.value.type === 'FunctionExpression' && readsThisOrArguments(ctx, fn.value, false))
       addTodo(ctx, wrap, 'throttle-this')
     for (const use of constReferences(ctx, wrap, true) ?? []) {
       const member = use.parent.value

@@ -3,6 +3,7 @@ export {
   observeHedge,
   observeKeyedLimiter,
   observeLimiter,
+  observeMemoized,
   observeRetry,
 } from './observers'
 export type {

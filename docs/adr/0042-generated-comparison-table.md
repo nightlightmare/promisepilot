@@ -32,7 +32,11 @@ and that `size-limit`'s `import: "{ default }"` cannot measure default exports.
   `docs/benchmarks.md`; `--check` fails when they differ. CI's `check` job runs `--check` after
   the build. Competitors are devDependencies of the core package, pinned by the lockfile.
 - **Throughput** stays in `docs/benchmarks.md` only, gains a bottleneck case, and is refreshed by
-  hand as before.
+  hand as before. Amended in implementation: bottleneck needs milliseconds per task (it waits on a
+  timer between jobs), so one 100 000-task iteration takes many minutes and tinybench's minimum of
+  64 samples would take days. Its case keeps the same task count but runs in its own `Bench` with
+  a fixed sample count (`BENCH_SLOW_ITERATIONS`, default 2) and no warmup; `docs/benchmarks.md`
+  says so next to the results.
 - **Fairness**: only measured cells; footnotes link the scenario code; README prose may not claim
   more than the table shows.
 

@@ -1075,8 +1075,9 @@ library: size, `AbortSignal`, abort while waiting, listeners left, composition) 
 tables in `docs/benchmarks.md` between `<!-- comparison:start -->`/`<!-- comparison:end -->`
 markers; CI fails when they are stale. Only measured cells; README prose claims nothing the table
 does not show. **The comparison is implemented** (`pnpm --filter promisepilot compare`, CI's
-`check` job runs `--check`); the `p-memoize` row follows `promisepilot/cache`, and the bottleneck
-throughput case is a separate slice.
+`check` job runs `--check`); the `p-memoize` row follows `promisepilot/cache`. **The bottleneck
+throughput case is implemented** too: it runs with a fixed sample count because one iteration takes
+minutes (ADR 42).
 
 ### Metrics
 

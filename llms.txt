@@ -1,0 +1,55 @@
+# promisepilot
+
+> Retry, rate limiting, concurrency, async debounce and timeouts with one coherent API built around `AbortSignal`.
+
+Install with `npm i promisepilot`. Import from `promisepilot` or from a subpath (`promisepilot/retry`, `promisepilot/limiter`, `promisepilot/timing`, `promisepilot/breaker`, `promisepilot/batch` and `promisepilot/hedge`). `promisepilot/cache`, `promisepilot/observe`, `promisepilot/distributed`, `promisepilot/fetch` and `promisepilot/testing` are not re-exported from `promisepilot`: import them from their subpath. Retries, limiters, timeouts and `sleep` take an `AbortSignal` per call, debounced and throttled functions hand `fn` one that aborts when the call is superseded, and every wait stops as soon as its signal aborts.
+
+## API
+
+- [promisepilot](https://github.com/nightlightmare/promisepilot#promisepilot): Everything below (retry, limiter, timing, breaker, batch and hedge), plus `sleep`, `withTimeout`, `anySignal`, `AbortError`, `TimeoutError`, `QueueClearedError`, `defaultClock` and the `Clock` type.
+- [promisepilot/retry](https://github.com/nightlightmare/promisepilot#promisepilotretry): Calls `fn({ attempt, retriesLeft, elapsed, signal })` until it resolves.
+- [promisepilot/limiter](https://github.com/nightlightmare/promisepilot#promisepilotlimiter): Exports `createLimiter`, `tokenBucket`, `aimd`, `createKeyedLimiter`, `mapLimit`, `QueueClearedError`, `AbortError` and the `Limiter`, `LimiterOptions`, `RunOptions`, `RateStrategy`, `TokenBucketOptions`, `ConcurrencyStrategy`, `AimdOptions`, `KeyedLimiter` and `KeyedLimiterOptions` types.
+- [promisepilot/timing](https://github.com/nightlightmare/promisepilot#promisepilottiming): Exports `debounceAsync`, `throttleAsync`, `latest`, `dedupe`, `AbortError` and the `DebouncedFn`, `DebounceOptions`, `ThrottleOptions` and `DedupeOptions` types.
+- [promisepilot/cache](https://github.com/nightlightmare/promisepilot#promisepilotcache): Exports `memoizeAsync`, `AbortError` and the `MemoizeOptions`, `MemoizedFn` and `CacheStatus` types.
+- [promisepilot/breaker](https://github.com/nightlightmare/promisepilot#promisepilotbreaker): Exports `createBreaker`, `BreakerOpenError`, `AbortError` and the `Breaker`, `BreakerOptions` and `BreakerState` types.
+- [promisepilot/batch](https://github.com/nightlightmare/promisepilot#promisepilotbatch): Exports `batch`, `AbortError` and the `BatchedFn` and `BatchOptions` types.
+- [promisepilot/hedge](https://github.com/nightlightmare/promisepilot#promisepilothedge): Exports `hedge`, `hedged`, `AbortError` and the `HedgeOptions` and `PercentileDelay` types.
+- [promisepilot/observe](https://github.com/nightlightmare/promisepilot#promisepilotobserve): Exports `observeRetry`, `observeHedge`, `observeLimiter`, `observeKeyedLimiter`, `observeBreaker`, `observeMemoized` and the `PilotEvent`, `PilotAttributes`, `OnEvent`, `Observer`, `AttemptInfo` and `ObserveOptions` types.
+- [promisepilot/distributed](https://github.com/nightlightmare/promisepilot#promisepilotdistributed): Exports `createDistributedLimiter`, `memoryRateStore`, `AbortError` and the `DistributedLimiter`, `DistributedLimiterOptions`, `RateRule`, `RateStore`, `Runner` and `Clock` types.
+- [promisepilot/fetch](https://github.com/nightlightmare/promisepilot#promisepilotfetch): Exports `createFetch`, the `Fetch`, `FetchOptions`, `RequestMeta`, `Runner`, `RetryOptions` and `Observer` types, and `AbortError`, `RetryError` and `TimeoutError`.
+- [promisepilot/testing](https://github.com/nightlightmare/promisepilot#promisepilottesting): Exports `createManualClock` and the `ManualClock`, `ManualClockOptions` and `Clock` types.
+
+## Guides
+
+- [Why](https://github.com/nightlightmare/promisepilot#why): You probably have `p-retry`, `p-limit`, `p-queue`, `lodash.debounce`, a hand-written `sleep` and a `withTimeout` helper in the same project.
+- [Wrapped fetch](https://github.com/nightlightmare/promisepilot#wrapped-fetch): `createFetch(opts)` from `promisepilot/fetch` returns a function with `fetch`'s signature, so it drops in wherever a `fetch` is accepted.
+- [Retry with backoff](https://github.com/nightlightmare/promisepilot#retry-with-backoff): Respects `Retry-After` headers out of the box.
+- [Concurrency + rate limit](https://github.com/nightlightmare/promisepilot#concurrency--rate-limit): At most 4 requests run at once and at most 10 start in any 1-second window (a sliding window).
+- [Distributed rate limits](https://github.com/nightlightmare/promisepilot#distributed-rate-limits): When several processes call one API, a per-process rate limit multiplies by the number of processes.
+- [Async debounce that understands promises](https://github.com/nightlightmare/promisepilot#async-debounce-that-understands-promises): Every caller of a burst gets the result of its last call.
+- [Only the latest result](https://github.com/nightlightmare/promisepilot#only-the-latest-result): Switching tabs quickly aborts previous requests; their promises reject with AbortError.
+- [Throttle and dedupe](https://github.com/nightlightmare/promisepilot#throttle-and-dedupe): At most one save per second; calls in between share the next save's result.
+- [Caching async results](https://github.com/nightlightmare/promisepilot#caching-async-results): `memoizeAsync` remembers what an async function returned, per key, with a time to live
+- [Circuit breaker](https://github.com/nightlightmare/promisepilot#circuit-breaker): Opens after 5 consecutive failures, rejects at once for 30 s, then lets one trial call through.
+- [Batching](https://github.com/nightlightmare/promisepilot#batching): getUser() calls made in the same tick become one request; a repeated id is sent once.
+- [Hedged requests](https://github.com/nightlightmare/promisepilot#hedged-requests): A failed attempt does not stop the others; when every attempt has failed, the call rejects with the first attempt's error, exactly what you would have got without hedging.
+- [Composition](https://github.com/nightlightmare/promisepilot#composition): Wrappers keep the function signature, so they nest in either order.
+- [Observability](https://github.com/nightlightmare/promisepilot#observability): Wrap a primitive or an instance with an **observer** from `promisepilot/observe` and use the result instead: it has the same signature (or is a drop-in instance) and emits events.
+- [Timeouts that actually cancel](https://github.com/nightlightmare/promisepilot#timeouts-that-actually-cancel): The function gets a signal that aborts on timeout, so the request is really cancelled.
+- [Testing your code](https://github.com/nightlightmare/promisepilot#testing-your-code): Every function that waits takes a `clock` option.
+- [Migrating](https://github.com/nightlightmare/promisepilot#migrating): [`@promisepilot/migrate`](https://github.com/nightlightmare/promisepilot/tree/main/packages/migrate#readme) is a codemod (on jscodeshift) that rewrites `p-retry`, `p-limit`, `p-throttle` and `p-debounce` code to promisepilot.
+- [Comparison](https://github.com/nightlightmare/promisepilot#comparison): How promisepilot and the libraries it replaces handle size, cancellation, listener leaks and composition, measured by a script in this repository on every CI run (ADR 42).
+- [Benchmarks](https://github.com/nightlightmare/promisepilot#benchmarks): On 100 000 micro-tasks the limiter is as fast as `p-limit` and 2–4× faster than `p-queue`; `bottleneck` took 3–4 ms per task in the same run (300–410 s per 100 000), about 1 000× the limiter's time.
+
+## Packages
+
+- [@promisepilot/otel](https://github.com/nightlightmare/promisepilot/tree/main/packages/otel#readme): OpenTelemetry spans for promisepilot: one span per operation, one child span per attempt.
+- [@promisepilot/redis](https://github.com/nightlightmare/promisepilot/tree/main/packages/redis#readme): Redis, Valkey and Upstash rate store for promisepilot's distributed rate limiter: a sliding-window log in one Lua script. Zero deps.
+- [@promisepilot/react](https://github.com/nightlightmare/promisepilot/tree/main/packages/react#readme): React hooks for promisepilot: useDebouncedAsync and useLatestAsync. Stale results never reach state; unmount aborts.
+- [@promisepilot/migrate](https://github.com/nightlightmare/promisepilot/tree/main/packages/migrate#readme): Codemod from p-retry, p-limit, p-throttle and p-debounce to promisepilot: exact rewrites or a TODO, never a silent behaviour change.
+
+## Optional
+
+- [All READMEs in one file](https://github.com/nightlightmare/promisepilot/blob/main/llms-full.txt): the README above without badges, then every scoped package's README
+- [Changelog](https://github.com/nightlightmare/promisepilot/blob/main/packages/promisepilot/CHANGELOG.md): release history of the core
+- [Benchmarks](https://github.com/nightlightmare/promisepilot/blob/main/docs/benchmarks.md): limiter throughput method and results, detailed comparison tables

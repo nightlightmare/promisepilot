@@ -32,6 +32,8 @@ jobs:
       - run: pnpm -r build
       # The generated comparison tables in README.md and docs/benchmarks.md must be current (ADR 42).
       - run: pnpm --filter promisepilot compare --check
+      # llms.txt and llms-full.txt are generated from the READMEs and must be current (ADR 46).
+      - run: node scripts/llms.mjs --check
       - run: pnpm -r smoke
       # The release script: unit tests, and its plan for this tree (read-only, no npm or gh writes).
       - run: pnpm test:scripts

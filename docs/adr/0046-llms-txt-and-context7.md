@@ -19,6 +19,14 @@ its default exclusions.
   optional links) and `llms-full.txt` (root README without badges plus the scoped packages'
   READMEs) at the repository root; `--check` runs in CI's `check` job; the site copies both to its
   root.
+- Amended at implementation: `llms.txt` lists every `` ### `promisepilot…` `` heading of the
+  README as API (including `promisepilot/testing`, which sits under `## Testing your code`, not
+  `## API`) and every `##` section except `API`, `More from nightlightmare` and `License` as a
+  guide (so `Testing your code`, `Migrating`, `Comparison` and `Benchmarks` are listed too); a
+  section that opens with code and has no prose is summed up by its first code comment. Badge
+  lines are dropped from the scoped packages' READMEs in `llms-full.txt` as well as from the root
+  README. The subpaths named "not re-exported" in the summary paragraph are read from the API
+  sections that say so, not hard-coded.
 - They are **not** added to any package's `files`: the README in the tarball carries the same
   text.
 - `context7.json` at the root indexes the READMEs, `docs/benchmarks.md` and `GLOSSARY.md`, and

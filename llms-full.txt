@@ -1,0 +1,2015 @@
+# 🧭 promisepilot
+
+**Retry, rate limiting, concurrency, async debounce and timeouts with one coherent API built around `AbortSignal`.** Zero dependencies, under 6.5 kB min+gzip, runs everywhere.
+
+```sh
+npm install promisepilot
+```
+
+Works in Node 20+, Bun, Deno, browsers and Workers. ESM and CommonJS, fully typed.
+
+```ts
+import { createLimiter } from 'promisepilot'
+import { createFetch } from 'promisepilot/fetch'
+
+// A drop-in fetch: idempotent requests are retried on network errors and 408/425/429/5xx
+// (Retry-After honoured), every attempt times out after 5 s and at most 8 run at once.
+const api = createFetch({ timeout: 5000, limiter: createLimiter({ concurrency: 8 }) })
+
+const res = await api('https://api.example.com/users/42', { signal })
+if (res.ok) console.log(await res.json())
+```
+
+> **Status:** pre-1.0; see the [changelog](https://github.com/nightlightmare/promisepilot/blob/main/packages/promisepilot/CHANGELOG.md) for release history (GitHub releases are tagged `promisepilot@<version>`; 0.1.0 is `v0.1.0`). The package ships the core primitives, retry, the limiter (concurrency, rate
+> limit with a sliding window or a token bucket, priorities) with `mapLimit`, the timing helpers (`debounceAsync`, `throttleAsync`,
+> `latest`, `dedupe`), a circuit breaker (`createBreaker`), DataLoader-like batching (`batch`),
+> hedged requests (`hedge`, `hedged`), a wrapped `fetch` with ready-made policies (`promisepilot/fetch`), observers for logs and traces (`promisepilot/observe`),
+> a distributed rate limiter (`promisepilot/distributed`), a memoizer with TTL and stale-while-revalidate (`promisepilot/cache`)
+> and a manual clock for tests (`promisepilot/testing`).
+
+## Why
+
+You probably have `p-retry`, `p-limit`, `p-queue`, `lodash.debounce`, a hand-written `sleep` and a `withTimeout` helper in the same project. They don't share cancellation semantics: some take a signal per call, some one per instance and some none at all, so one abort does not always reach a retry's backoff, the queued attempt and the running one ([Comparison](#comparison)); a timeout usually doesn't cancel the work it gave up on, and a promise-unaware debounce lets a stale search response overwrite a fresh one. `promisepilot` replaces them with primitives that share one model:
+
+- **`AbortSignal` everywhere.** Retries, limiters, timeouts and `sleep` take a `signal` per call, and debounced and throttled functions hand `fn` one that aborts when its invocation is superseded or cancelled; every wait (backoff, queue, timeout, sleep) stops immediately when it aborts, and every listener is removed when the operation settles.
+- **Composable.** Wrappers return functions with the same signature.
+- **Predictable errors.** `AbortError`, `TimeoutError`, `RetryError` (with every attempt), `StopRetry` and `QueueClearedError`.
+- **Deterministic tests.** Time (`clock`) and randomness (`random`) are injectable.
+
+## Wrapped fetch
+
+`createFetch(opts)` from `promisepilot/fetch` returns a function with `fetch`'s signature, so it
+drops in wherever a `fetch` is accepted. It applies, in this order: dedupe → retry → limiter →
+timeout → `fetch`. Every attempt takes a limiter slot; no slot is held during a backoff pause.
+
+```ts
+import { createKeyedLimiter } from 'promisepilot'
+import { createFetch } from 'promisepilot/fetch'
+
+const perHost = createKeyedLimiter<string>({ concurrency: 4, rate: { limit: 10, interval: 1000 } })
+
+const api = createFetch({
+  retry: { retries: 3, totalTimeout: 20_000 }, // default { retries: 2 }; false turns it off
+  timeout: 5000, // per attempt, until the response headers
+  limiter: (req) => perHost.get(req.url.host), // a limiter, or one per request (or undefined)
+  dedupe: true, // join concurrent identical GET/HEAD calls
+  onEvent: console.log, // events, see Observability
+})
+```
+
+**What is retried.** Requests whose method is idempotent (`retry.methods`, default `GET`, `HEAD`,
+`OPTIONS`, `TRACE`, `PUT`, `DELETE`) on a status in `retry.statuses` (default 408, 425, 429, 500,
+502, 503, 504), on a network error (`retryOn.network()`) or on a `timeout`. `Retry-After` (seconds or
+a date) is honoured. `POST` and `PATCH` are sent once unless you add them to `methods`. A request
+whose `init.body` is a `ReadableStream` is sent once; other bodies are sent again, and a `Request`
+input is cloned for every attempt (never consumed). A `shouldRetry` of your own replaces the status
+and network rule (not the method rule) and sees every response that is not `ok` and every error.
+
+**What a call settles with.** Like `fetch`, a response that is not retried resolves the call
+whatever its status, so `if (res.ok)` keeps working:
+
+| What happened                                  | The call                                      |
+| ---------------------------------------------- | --------------------------------------------- |
+| A response that is not retried (200, 404, ...) | resolves with it                              |
+| Retries ran out on a retryable status          | resolves with the last response               |
+| Retries ran out on an error                    | rejects with `RetryError` (`cause`: the last) |
+| A single attempt (not retried) failed          | rejects with its error (`TypeError`, ...)     |
+| `init.signal` aborted                          | rejects with `AbortError`                     |
+| `timeout` (one attempt) / `retry.totalTimeout` | `TimeoutError` (the first is retried)         |
+
+Responses that are retried have their body cancelled before the pause, so they do not hold a
+connection. `input` and `init` pass through unchanged except `signal`, so platform options
+(`dispatcher` in Node, `next` in Next.js, `cf` in Workers) survive. The underlying `fetch` is
+`opts.fetch`, else `globalThis.fetch` read at every call (mocks installed later are used).
+
+**Signals.** `init.signal` (or a `Request` input's signal) stops any wait and the running attempt.
+Once the call resolved, nothing of ours aborts the response, but your signal still aborts its body.
+
+**Limiter per host.** `limiter` takes anything with `run(fn, { signal })` (a `Runner`): a limiter, a
+keyed limiter's `get(key)`, or a function of `{ method, url, headers }` returning one or `undefined`.
+
+**Dedupe** is off by default. `dedupe: true` joins concurrent `GET` and `HEAD` calls without a body
+whose method, URL and headers are all equal (so different credentials never share a response);
+`dedupe: { key: (req) => string }` sets your own key. Every caller gets its own response
+(`response.clone()`); a caller that aborts rejects alone, and the shared request is aborted when all
+of its callers have. Nothing is cached once it settles.
+
+**Observability.** `onEvent` takes an observer (see [Observability](#observability)): every
+underlying call is an operation with `promisepilot.source: 'fetch'`, `http.request.method`,
+`server.address` and `server.port`; attempts and `finish` carry `http.response.status_code`; limiter
+`queue` and `backoff` waits are reported. The full URL is never emitted: query strings carry
+secrets.
+
+## Retry with backoff
+
+```ts
+import { retry, retryOn } from 'promisepilot'
+
+const data = await retry(
+  async ({ signal }) => {
+    const res = await fetch('/api/report', { signal })
+    if (!res.ok) throw res // throwing a Response is fine
+    return res.json()
+  },
+  { retries: 5, shouldRetry: retryOn.any(retryOn.network(), retryOn.status()) },
+)
+```
+
+Respects `Retry-After` headers out of the box. Full, equal and decorrelated jitter.
+
+Wrap a function once with `retryable`; its signature is kept:
+
+```ts
+import { retryable, retryOn } from 'promisepilot/retry'
+
+const getUser = retryable((id: string) => api.getUser(id), {
+  retries: 3,
+  shouldRetry: retryOn.status(429, 503),
+})
+await getUser('42')
+```
+
+## Concurrency + rate limit
+
+```ts
+import { createLimiter } from 'promisepilot'
+
+const limiter = createLimiter({ concurrency: 4, rate: { limit: 10, interval: 1000 } })
+
+const results = await Promise.all(
+  urls.map((url) => limiter.run((signal) => fetch(url, { signal }).then((r) => r.json()))),
+)
+```
+
+At most 4 requests run at once and at most 10 start in any 1-second window (a sliding window).
+Priorities, pause/resume, `onIdle()`, and cancelling a queued task frees its place
+immediately.
+
+### Token bucket
+
+When an API allows bursts and then a steady rate, use a token bucket instead:
+
+```ts
+import { createLimiter, tokenBucket } from 'promisepilot'
+
+// Up to 10 requests at once after a quiet period, then 2 per second on average.
+const limiter = createLimiter({
+  concurrency: 4,
+  rate: tokenBucket({ capacity: 10, refillPerSec: 2 }),
+})
+```
+
+Every start takes one token; tokens refill continuously and never pile up above `capacity`. A
+waiting task starts at the exact moment the next token is available, with one timer and no polling.
+`tokenBucket(...)` is only a description: every limiter you pass it to gets its own bucket.
+
+### Adaptive concurrency
+
+When you don't know how much load a backend takes, let the limiter find out:
+
+```ts
+import { aimd, createLimiter } from 'promisepilot'
+
+const limiter = createLimiter({ concurrency: aimd({ max: 32 }) })
+
+const get = (url: string) =>
+  limiter.run((signal) =>
+    fetch(url, { signal }).then((r) => {
+      if (!r.ok) throw Object.assign(new Error(r.statusText), { status: r.status })
+      return r.json()
+    }),
+  )
+```
+
+It works like TCP congestion control (AIMD: additive increase, multiplicative decrease). The limit
+starts at `min` (1) and grows by one after every full round of successful tasks, up to `max`. An
+overload error (status 429 or 503 by default) halves it, at most once per round of in-flight
+tasks: when 20 concurrent requests all get a 429, the limit halves once, not twenty times. Other
+errors leave it alone. `limiter.concurrency` shows the current limit, and `setConcurrency(n)`
+switches back to a fixed one. Every limiter (and every key of a keyed limiter) adapts on its own.
+
+Some requests still fail while the limit probes for more room, so pair it with `retry` (see
+[Composition](#composition)).
+
+### Per-key limits
+
+To limit each user, tenant or host on its own, give every key its own limiter:
+
+```ts
+import { createKeyedLimiter, tokenBucket } from 'promisepilot'
+
+// Per host: 2 requests at once, bursts of 5, then 1 per second.
+const perHost = createKeyedLimiter({
+  concurrency: 2,
+  rate: tokenBucket({ capacity: 5, refillPerSec: 1 }),
+})
+
+const get = (url: URL) => perHost.run(url.host, (signal) => fetch(url, { signal }))
+```
+
+Every key gets a limiter with the same options and its own rate state, created on first use.
+Keys with nothing queued or running are dropped after `idleTimeout` (default 1 minute) and, least
+recently used first, when there are more than `maxKeys` (default 1000). A busy key is never
+dropped. Nothing runs in the background: an idle keyed limiter holds no timer.
+
+There is no limit across keys built in. For one, nest a shared limiter inside:
+
+```ts
+import { createKeyedLimiter, createLimiter } from 'promisepilot'
+
+const perHost = createKeyedLimiter({ concurrency: 2 })
+const total = createLimiter({ concurrency: 16 })
+
+const get = (url: URL, opts?: { signal?: AbortSignal }) =>
+  perHost.run(url.host, (signal) => total.run(() => fetch(url, { signal }), { signal }), opts)
+```
+
+Take the per-key slot first, as here: the other way round, tasks of one busy key would hold shared
+slots while they wait for their key, and could starve every other key.
+
+Map over any iterable, sync or async, with a concurrency limit:
+
+```ts
+import { mapLimit } from 'promisepilot/limiter'
+
+const users = await mapLimit(ids, 5, (id, index, signal) => api.getUser(id, { signal }))
+```
+
+## Distributed rate limits
+
+When several processes call one API, a per-process rate limit multiplies by the number of
+processes. `createDistributedLimiter` keeps the count in a shared **rate store**, so the limit
+holds across all of them:
+
+```ts
+import { createDistributedLimiter } from 'promisepilot/distributed'
+import { redisStore } from '@promisepilot/redis'
+
+// At most 100 requests per minute per API key, across every process sharing this Redis.
+const quota = createDistributedLimiter({
+  store: redisStore(redis),
+  limit: 100,
+  interval: 60_000,
+})
+
+const call = (apiKey: string, path: string, signal?: AbortSignal) =>
+  quota.run(apiKey, (signal) => fetch(`${base}${path}`, { signal }), { signal })
+```
+
+The limit is a sliding window, like `rate: { limit, interval }` locally: at most `limit` starts in
+any `interval` ms for a key, counted by the store's own clock (Redis server time), so machines with
+skewed clocks agree. For one limit for everything, use one constant key (`quota.run('global', fn)`).
+`get(key)` returns a `Runner` bound to the key, to pass wherever a limiter is taken.
+
+It limits the rate only. For "10 per second across the cluster, 4 at once per process", nest it
+inside a local `createLimiter`:
+
+```ts
+import { createLimiter } from 'promisepilot/limiter'
+
+const local = createLimiter({ concurrency: 4 })
+const getUser = local.wrap((id: string) =>
+  quota.run('users-api', (signal) => api.getUser(id, { signal })),
+)
+```
+
+Per key, callers wait in a local FIFO queue and only the first one asks the store, so waiting
+callers cost one store request per key per process per wake-up, not one each. When the store fails,
+the caller rejects with the store's error; with `failOpen: true` the task runs anyway (whether an
+outage may exceed a third-party quota is your call). `memoryRateStore()` is an in-memory store for
+tests and single-process use.
+
+The Redis store is [`@promisepilot/redis`](https://github.com/nightlightmare/promisepilot/tree/main/packages/redis#readme):
+`redisStore(client)` takes an ioredis (or iovalkey), node-redis or `@upstash/redis` client, so it
+runs on Redis, Valkey and Upstash, including edge runtimes; its README covers each client, Redis
+Cluster and memory use.
+
+## Async debounce that understands promises
+
+```ts
+import { debounceAsync } from 'promisepilot'
+
+const search = debounceAsync(
+  (query: string, signal: AbortSignal) =>
+    fetch(`/search?q=${query}`, { signal }).then((r) => r.json()),
+  300,
+)
+
+input.oninput = async () => render(await search(input.value)) // stale responses never win
+```
+
+Every caller of a burst gets the result of its last call. When a newer request starts while an older
+one is still running, the older one is aborted and its callers get the newer result instead.
+
+## Only the latest result
+
+```ts
+import { latest } from 'promisepilot'
+
+const loadTab = latest((id: string, signal: AbortSignal) => api.getTab(id, { signal }))
+// switching tabs quickly aborts previous requests; their promises reject with AbortError
+```
+
+### In React
+
+[`@promisepilot/react`](https://github.com/nightlightmare/promisepilot/tree/main/packages/react#readme)
+wraps `debounceAsync` and `latest` in hooks that render `{ status, data, error }` and abort on
+unmount, so stale results and `AbortError`s never reach your components:
+
+```tsx
+import { useDebouncedAsync } from '@promisepilot/react'
+
+const { status, data, run } = useDebouncedAsync(
+  (q: string, signal: AbortSignal) => api.search(q, { signal }),
+  300,
+)
+// <input onChange={(e) => run(e.target.value)} />
+```
+
+## Throttle and dedupe
+
+```ts
+import { dedupe, throttleAsync } from 'promisepilot/timing'
+
+// At most one save per second; calls in between share the next save's result.
+const save = throttleAsync((doc: Doc, signal: AbortSignal) => api.save(doc, { signal }), 1000)
+
+// Concurrent getUser('42') calls share one request; results are reused for 5 seconds.
+const getUser = dedupe((id: string) => api.getUser(id), { ttl: 5000 })
+```
+
+## Caching async results
+
+`memoizeAsync` remembers what an async function returned, per key, with a time to live:
+
+```ts
+import { memoizeAsync } from 'promisepilot/cache'
+
+const getUser = memoizeAsync(
+  (id: string, signal: AbortSignal) => fetch(`/api/users/${id}`, { signal }).then((r) => r.json()),
+  { ttl: 60_000, maxKeys: 500 },
+)
+
+await getUser('42') // calls fetch
+await getUser('42') // within a minute: the remembered value, no call
+```
+
+Concurrent calls of a key share one call, and errors are never cached: every caller waiting for a
+failed call gets the error, and the next call tries again. The key is `JSON.stringify` of the
+arguments unless you pass `key: (...args) => anyMapKey`. At most `maxKeys` (default 1000) settled
+keys are kept, least recently used dropped first. Nothing runs on a timer: expired entries are
+dropped when the cache is used, so a cache holds no timer and never keeps a process alive.
+
+**Stale-while-revalidate.** With `staleWhileRevalidate`, a value that is older than `ttl` is still
+served, at once, for that many more ms, while one background call refreshes it:
+
+```ts
+const getConfig = memoizeAsync(loadConfig, { ttl: 10_000, staleWhileRevalidate: 50_000 })
+// 0-10 s after a load: fresh. 10-60 s: the old value at once, plus one refresh in the background.
+// After 60 s: expired, the caller waits for a new load.
+```
+
+A failed refresh is invisible (log it inside `loadConfig`, or wrap it in `retryable`); the stale
+value stays until it expires and the next stale call tries again.
+
+**Caller signals.** The memoized function takes `fn`'s arguments plus an optional `AbortSignal` of
+the caller's own: `getUser('42', signal)`. `fn` gets a shared signal of its own instead. A caller
+whose signal aborts rejects with `AbortError` at once; the shared call goes on for the others and
+is aborted only when every caller waiting for it has left (callers without a signal never leave).
+Because the memoized function keeps `fn`'s shape, `latest(getUser)` and
+`debounceAsync(getUser, 300)` pass their signals straight through. The signal is recognised with
+`instanceof AbortSignal` (a signal from another realm, such as an iframe, is an ordinary argument)
+and is never part of the key.
+
+Against `p-memoize`, which takes no signal, the [Comparison](#comparison) measures the memoize row:
+size, a caller that aborts while sharing a call, listeners left on a long-lived signal, and
+`latest(memoizeAsync(fn))`.
+
+**Invalidation.** `getUser.delete('42')` forgets a key and `getUser.clear()` forgets them all:
+callers already waiting still get the call in flight, its result is not stored, and the next call
+starts afresh. `getUser.status('42')` tells what a call would do (`'fresh'`, `'stale'`, `'pending'`
+for joining a call in flight, `undefined` for calling `fn`) without counting as use;
+`getUser.size` counts live entries. To see hit rates in logs or traces, wrap it with
+[`observeMemoized`](#observability): every call then reports whether it was a hit, stale, a join
+or a miss.
+
+> **On a server, a memoized function at module scope is shared by every request.** Make sure the
+> key includes whatever separates users (a tenant or user id, an auth scope), or create the
+> memoized function per request, or one user's data will be served to another.
+
+A call of the memoized function from inside `fn` with the same key waits for itself and never
+settles, as with any memoizer.
+
+### `dedupe` or `memoizeAsync`?
+
+`dedupe` (in the root and `promisepilot/timing`, about 0.3 kB) joins concurrent calls and can reuse
+a result for a `ttl`, with one timer per cached result and no bound. `memoizeAsync`
+(`promisepilot/cache`, under 1 kB) adds caller signals, stale-while-revalidate, a bounded LRU,
+`delete`/`clear`/`status`, and no timers. Use `dedupe` to collapse bursts of identical calls; use
+`memoizeAsync` when results should be remembered.
+
+## Circuit breaker
+
+```ts
+import { BreakerOpenError, createBreaker } from 'promisepilot/breaker'
+
+// Opens after 5 consecutive failures, rejects at once for 30 s, then lets one trial call through.
+const breaker = createBreaker({ failureThreshold: 5, resetTimeout: 30_000 })
+breaker.subscribe((state) => metrics.gauge('payments.breaker', state))
+
+const charge = breaker.wrap((order: Order) => api.charge(order))
+
+try {
+  await charge(order)
+} catch (err) {
+  if (err instanceof BreakerOpenError) showRetryLater(err.retryAfter) // ms until a trial call
+}
+```
+
+## Batching
+
+```ts
+import { batch } from 'promisepilot/batch'
+
+// getUser() calls made in the same tick become one request; a repeated id is sent once.
+// api.getUsers returns (User | Error)[] in the order of ids, or a Map<id, User>.
+const getUser = batch((ids: string[], signal: AbortSignal) => api.getUsers(ids, { signal }))
+
+const [alice, bob] = await Promise.all([getUser('alice'), getUser('bob', { signal })])
+```
+
+## Hedged requests
+
+> **Only for idempotent operations.** A hedged call may run your function several times at once;
+> aborting the losers does not undo what they already did on the server.
+
+```ts
+import { hedge, hedged } from 'promisepilot/hedge'
+
+// If the request has not succeeded after 50 ms, send a second one; the first success wins and
+// the other request is aborted.
+const res = await hedge((signal) => fetch(url, { signal }), { delay: 50, signal })
+
+// Hedge after the p95 latency of recent successful calls (50 ms until 20 latencies are recorded).
+const getUser = hedged((id: string, signal: AbortSignal) => api.getUser(id, { signal }), {
+  delay: { percentile: 95, initial: 50 },
+})
+```
+
+A failed attempt does not stop the others; when every attempt has failed, the call rejects with the
+first attempt's error, exactly what you would have got without hedging. Hedging is not retrying:
+compose with `retryable` for that.
+
+## Composition
+
+Wrappers keep the function signature, so they nest in either order. The order decides what holds a
+limiter slot:
+
+```ts
+import { createLimiter, retryable, retryOn } from 'promisepilot'
+
+const limiter = createLimiter({ concurrency: 4, rate: { limit: 10, interval: 1000 } })
+const opts = { retries: 5, shouldRetry: retryOn.status(429, 503) }
+
+// The slot is held for every attempt and every backoff pause; retries don't count against `rate`.
+const getUser = limiter.wrap(retryable((id: string) => api.getUser(id), opts))
+
+// Each attempt is a separate limiter task: the slot is free during backoff,
+// and every attempt counts against `rate`.
+const getUserFair = retryable(
+  limiter.wrap((id: string) => api.getUser(id)),
+  opts,
+)
+```
+
+| You want                     | Use                           |
+| ---------------------------- | ----------------------------- |
+| Hold the slot during backoff | `limiter.wrap(retryable(fn))` |
+| Free the slot during backoff | `retryable(limiter.wrap(fn))` |
+
+With a circuit breaker, put `retry` **outside**: `retryable(breaker.wrap(fn))`. Every attempt goes through the breaker and counts towards `failureThreshold`, and when the breaker is open `retry` waits for `BreakerOpenError.retryAfter` (the time until half-open, capped by `maxDelay`) instead of hammering it. `breaker.wrap(retryable(fn))` is the other way round: the breaker sees one call per whole retry run (a failure only when every attempt failed), and an open breaker rejects the run without retrying.
+
+```ts
+import { BreakerOpenError, createBreaker, retryable, retryOn } from 'promisepilot'
+
+const breaker = createBreaker({ resetTimeout: 10_000 })
+const getUser = retryable(
+  breaker.wrap((id: string) => api.getUser(id)),
+  {
+    retries: 5,
+    maxDelay: 10_000, // at least resetTimeout, so a single pause reaches half-open
+    // retryOn.network() and retryOn.status() never match BreakerOpenError: list it to wait it out.
+    shouldRetry: retryOn.any(retryOn.status(), (err) => err instanceof BreakerOpenError),
+  },
+)
+```
+
+| You want                                            | Use                              |
+| --------------------------------------------------- | -------------------------------- |
+| Count every attempt, wait for half-open             | `retryable(breaker.wrap(fn))`    |
+| Count whole retry runs, fail fast when open         | `breaker.wrap(retryable(fn))`    |
+| Don't take a limiter slot while the breaker is open | `breaker.wrap(limiter.wrap(fn))` |
+
+## Observability
+
+Wrap a primitive or an instance with an **observer** from `promisepilot/observe` and use the result
+instead: it has the same signature (or is a drop-in instance) and emits events. The primitives
+themselves never change, and you pay nothing unless you observe.
+
+```ts
+import { createLimiter, retryOn } from 'promisepilot'
+import { observeLimiter, observeRetry, type PilotEvent } from 'promisepilot/observe'
+
+// A console logger: one line per event.
+const log = (e: PilotEvent) => {
+  const { 'promisepilot.source': source, 'promisepilot.name': name, ...rest } = e.attributes
+  console.log(`#${e.id} ${name ?? source} ${e.type}`, rest, e.error ?? '')
+}
+
+const retry = observeRetry(log, { name: 'users' }) // same signature as retry
+const limiter = observeLimiter(createLimiter({ concurrency: 4 }), log, { name: 'db' })
+
+const user = await retry(({ signal }) => api.getUser(id, { signal }), {
+  shouldRetry: retryOn.status(),
+})
+// #1 users start {}
+// #1 users attempt { 'promisepilot.attempt': 1, 'promisepilot.duration_ms': 87, 'promisepilot.outcome': 'error', 'error.type': '503' } Response {...}
+// #1 users wait { 'promisepilot.wait.kind': 'backoff', 'promisepilot.duration_ms': 143 }
+// #1 users attempt { 'promisepilot.attempt': 2, 'promisepilot.duration_ms': 64, 'promisepilot.outcome': 'success' }
+// #1 users finish { 'promisepilot.attempts': 2, 'promisepilot.duration_ms': 294, 'promisepilot.outcome': 'success' }
+```
+
+Every call is an **operation** with a process-unique `id`: a `start` event when it is called, then
+`wait` and `attempt` events, then exactly one `finish`. `wait`, `attempt` and `finish` are emitted
+when what they describe ends, with its measured `promisepilot.duration_ms`; `time` is `clock.now()`
+(epoch ms by default). Waits of 0 ms and waits cut short by an abort are not reported.
+
+| Observer                                      | Attempts                                    | Waits                                         |
+| --------------------------------------------- | ------------------------------------------- | --------------------------------------------- |
+| `observeRetry(observer, opts?)`               | every call of `fn`                          | `backoff`: from `onRetry` to the next attempt |
+| `observeHedge(observer, opts?)`               | every call of `fn` (the primary is 1)       | none                                          |
+| `observeLimiter(limiter, observer, opts?)`    | one, when `fn` starts                       | `queue`: from `run` to the start of `fn`      |
+| `observeKeyedLimiter(keyed, observer, opts?)` | as the limiter; `get(key)` is observed too  | `queue`                                       |
+| `observeBreaker(breaker, observer, opts?)`    | one; none when the breaker refuses the call | none                                          |
+| `observeMemoized(memoized, observer, opts?)`  | none                                        | none                                          |
+
+Attributes are flat strings, numbers and booleans, ready for any OpenTelemetry API:
+
+| Attribute                    | On                            | Value                                                                     |
+| ---------------------------- | ----------------------------- | ------------------------------------------------------------------------- |
+| `promisepilot.source`        | every event                   | `retry`, `hedge`, `limiter`, `keyed_limiter`, `breaker`, `cache`, `fetch` |
+| `promisepilot.name`          | every event                   | the observer's `name` option, if given                                    |
+| `promisepilot.key`           | every event (keyed limiter)   | `keyAttribute(key)`, only if you give one: keys may be personal data      |
+| `promisepilot.breaker.state` | `start` (breaker)             | the state at the call                                                     |
+| `promisepilot.cache.result`  | `start` (cache)               | `hit`, `stale`, `join` or `miss`, from `status` before the call           |
+| `promisepilot.wait.kind`     | `wait`                        | `queue` or `backoff`                                                      |
+| `promisepilot.attempt`       | `attempt`                     | 1-based attempt number                                                    |
+| `promisepilot.attempts`      | `finish`                      | attempts started                                                          |
+| `promisepilot.duration_ms`   | `wait`, `attempt`, `finish`   | measured duration (`finish`: since `start`)                               |
+| `promisepilot.outcome`       | `attempt`, `finish`           | `success`, `error`, `aborted`, `timeout` or `rejected`                    |
+| `error.type`                 | failed `attempt` and `finish` | the error's `name`, or a thrown `Response`'s status (`'503'`)             |
+| `http.request.method`        | `start` (fetch)               | upper-case method                                                         |
+| `server.address`             | `start` (fetch)               | host name of the URL (never the full URL)                                 |
+| `server.port`                | `start` (fetch)               | port, `443`/`80` by default                                               |
+| `http.response.status_code`  | `attempt`, `finish` (fetch)   | status of the response, when one arrived                                  |
+
+Outcomes are classified by the error's `name`: `AbortError` is `aborted`, `TimeoutError` is
+`timeout`, `BreakerOpenError` and `QueueClearedError` (refused without running) are `rejected`,
+anything else is `error`. A failed event also carries the original value as `error`.
+
+An observer is an `onEvent` function or `{ onEvent, around }`: `around(info, fn)` runs every attempt
+(call `fn` and return its result), so a tracing adapter can run it inside a span's context; an
+exception from `around` fails that attempt. Exceptions from `onEvent` are ignored: observation never
+changes a result. Observers add no abort listeners and no timers.
+
+**OpenTelemetry.** [`@promisepilot/otel`](https://github.com/nightlightmare/promisepilot/tree/main/packages/otel#readme)
+turns these events into spans: `otelObserver()` is an observer with `around`, so every operation is
+a span, every attempt a child span (your HTTP client spans nest under it), and waits are span
+events.
+
+## Timeouts that actually cancel
+
+```ts
+import { withTimeout } from 'promisepilot'
+
+// The function gets a signal that aborts on timeout, so the request is really cancelled.
+const res = await withTimeout((signal) => fetch(url, { signal }), 5000)
+```
+
+## API
+
+### `promisepilot`
+
+Everything below (retry, limiter, timing, breaker, batch and hedge), plus `sleep`, `withTimeout`, `anySignal`, `AbortError`, `TimeoutError`, `QueueClearedError`, `defaultClock` and the `Clock` type.
+
+#### `sleep(ms, opts?)`
+
+Resolves after `ms`. `opts.signal` rejects it with `AbortError` immediately and clears the timer.
+
+#### `withTimeout(task, ms, opts?)`
+
+`task` is a promise or a function `(signal) => Promise`. Rejects with `TimeoutError` (message from `opts.message`) if it doesn't settle within `ms`, or with `AbortError` when `opts.signal` aborts. A function task gets a signal that aborts in both cases. The task's own error is rethrown unwrapped.
+
+#### `anySignal(...signals)`
+
+Returns `{ signal, dispose }`: `signal` aborts as soon as any input aborts, with that input's reason; `undefined` inputs are ignored. Uses `AbortSignal.any` when available and a leak-free fallback otherwise. Call `dispose()` when done.
+
+### `promisepilot/retry`
+
+#### `retry(fn, opts?)`
+
+Calls `fn({ attempt, retriesLeft, elapsed, signal })` until it resolves.
+
+| Option           | Default        | Meaning                                                                                                                                                              |
+| ---------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `retries`        | `3`            | Retries after the first attempt (up to 4 attempts).                                                                                                                  |
+| `minDelay`       | `200`          | Base delay, ms.                                                                                                                                                      |
+| `maxDelay`       | `30_000`       | Cap for every delay, `Retry-After` included, ms.                                                                                                                     |
+| `factor`         | `2`            | Exponential factor.                                                                                                                                                  |
+| `jitter`         | `'full'`       | `'full' \| 'equal' \| 'decorrelated' \| 'none'`.                                                                                                                     |
+| `attemptTimeout` | none           | Time limit per attempt. A timed-out attempt fails with `TimeoutError`.                                                                                               |
+| `totalTimeout`   | none           | Time limit for the whole run, pauses included. Rejects with `TimeoutError`.                                                                                          |
+| `shouldRetry`    | retry all      | `(err, ctx) => boolean \| Promise<boolean>`.                                                                                                                         |
+| `retryAfter`     | reads hints    | `(err) => ms \| undefined`; by default reads `Retry-After` from a thrown `Response` or `err.response`, and `retryAfter` of a `BreakerOpenError` (`0` gives no hint). |
+| `onRetry`        | none           | `(err, { ...ctx, delay }) => void`, called before each pause.                                                                                                        |
+| `signal`         | none           | Cancels the run: rejects with `AbortError` and aborts the running attempt.                                                                                           |
+| `clock`          | `defaultClock` | Time source, for tests.                                                                                                                                              |
+| `random`         | `Math.random`  | Jitter randomness, for tests.                                                                                                                                        |
+
+How a run ends:
+
+- `fn` resolves → that value;
+- retries run out → `RetryError` with `attempts: { error, at }[]` and the last error as `cause`;
+- `shouldRetry` returns `false` → the error of that attempt, as is (like `p-retry`);
+- `fn` throws `StopRetry` → that `StopRetry`, no more attempts;
+- `signal` aborts → `AbortError`; `totalTimeout` passes → `TimeoutError`.
+
+#### `retryable(fn, opts?)`
+
+Returns a function with the same arguments as `fn` that runs every call through `retry`.
+
+#### `retryOn`
+
+Ready-made `shouldRetry` predicates:
+
+- `retryOn.network()`: fetch `TypeError`s (`Failed to fetch`, `fetch failed`, `Load failed`, …), socket error codes (`ECONNRESET`, `ETIMEDOUT`, `UND_ERR_*`, …) and `TimeoutError`s.
+- `retryOn.status(...codes)`: HTTP status on the error (`status`, `statusCode` or `response.status`); defaults to 408, 425, 429, 500, 502, 503, 504.
+- `retryOn.any(...predicates)`: matches when any predicate does.
+
+### `promisepilot/limiter`
+
+Exports `createLimiter`, `tokenBucket`, `aimd`, `createKeyedLimiter`, `mapLimit`, `QueueClearedError`, `AbortError` and the `Limiter`, `LimiterOptions`, `RunOptions`, `RateStrategy`, `TokenBucketOptions`, `ConcurrencyStrategy`, `AimdOptions`, `KeyedLimiter` and `KeyedLimiterOptions` types.
+
+#### `createLimiter(opts?)`
+
+| Option        | Default        | Meaning                                                                                              |
+| ------------- | -------------- | ---------------------------------------------------------------------------------------------------- |
+| `concurrency` | `Infinity`     | Max tasks running at once: an integer ≥ 1 or `Infinity`; or `aimd(...)` for an adaptive limit.       |
+| `rate`        | none           | `{ limit, interval }`: at most `limit` starts in any sliding `interval` (ms); or `tokenBucket(...)`. |
+| `autoStart`   | `true`         | `false` creates the limiter paused; call `resume()`.                                                 |
+| `clock`       | `defaultClock` | Time source for the rate limit, for tests.                                                           |
+
+Invalid values throw `RangeError`. The returned limiter has:
+
+- `run(fn, { priority, signal }?)`: queues `fn(signal)` and settles with its result. Higher `priority` starts first (default `0`); equal priorities keep insertion order. `fn` gets `signal`, or a never-aborting one if none is given.
+- `wrap(fn, { priority }?)`: returns a function with the same signature that goes through `run`.
+- `pause()` / `resume()`: stop and restart starting queued tasks; running tasks are not affected.
+- `clear(reason?)`: rejects every queued task with `QueueClearedError` (`cause` is `reason`); running tasks are not affected.
+- `onEmpty()`: resolves when nothing is queued. `onIdle()`: when nothing is queued or running.
+- `size`: number of queued tasks. `pending`: number of running tasks.
+- `concurrency`: the current limit on running tasks (it changes as tasks settle under `aimd`).
+- `setConcurrency(n)`: changes the limit on the fly; raising it starts queued tasks at once. On an `aimd` limiter it switches to the fixed limit `n` for good.
+
+Cancellation through `signal`:
+
+- aborted before or while queued → rejects with `AbortError` and leaves the queue at once; no slot is lost;
+- aborted while running → rejects with `AbortError` at once and `fn`'s signal aborts; the slot is freed when `fn` settles, so `concurrency` always bounds the work that is really running.
+
+Many tasks can share one `signal` cheaply: the limiter adds a single `abort` listener per signal, whatever the number of tasks using it, and removes it once none of them is queued or running.
+
+The `rate` window slides: any `interval` ms span holds at most `limit` starts. p-queue's `interval`/`intervalCap` uses fixed windows instead, which can let up to twice `intervalCap` starts through around a window boundary.
+
+#### `tokenBucket({ capacity, refillPerSec, initial? })`
+
+Returns a `RateStrategy` for `createLimiter({ rate })`: a token-bucket rate limit.
+
+| Option         | Default    | Meaning                                                                  |
+| -------------- | ---------- | ------------------------------------------------------------------------ |
+| `capacity`     | required   | Most tokens the bucket holds (integer ≥ 1): the largest burst of starts. |
+| `refillPerSec` | required   | Tokens added per second, continuously; fractions count (number > 0).     |
+| `initial`      | `capacity` | Tokens when a limiter is created (number in `[0, capacity]`).            |
+
+Invalid values throw `RangeError` from `tokenBucket()`.
+
+- Every task start takes one token. Tasks waiting for a slot, paused, cancelled or cleared take none.
+- In any span of `t` ms, at most `capacity + refillPerSec · t / 1000` tasks start.
+- The strategy is a spec, not shared state: each limiter that gets it creates its own bucket, with `initial` tokens at its creation, refilling from then on. Share one limiter to share one bucket.
+- `RateStrategy`'s call shape is internal and may change; create strategies with `tokenBucket`.
+
+#### `aimd(opts?)`
+
+Returns a `ConcurrencyStrategy` for `createLimiter({ concurrency })`: an adaptive limit.
+
+| Option       | Default                    | Meaning                                                               |
+| ------------ | -------------------------- | --------------------------------------------------------------------- |
+| `min`        | `1`                        | Lowest limit (integer ≥ 1).                                           |
+| `max`        | `64`                       | Highest limit (integer ≥ `min`, or `Infinity`).                       |
+| `initial`    | `min`                      | Limit when a limiter is created (integer in `[min, max]`).            |
+| `decrease`   | `0.5`                      | Factor applied on overload (number in `[0, 1)`; `0` drops to `min`).  |
+| `isOverload` | `retryOn.status(429, 503)` | `(err) => boolean`: which task errors mean the backend is overloaded. |
+
+Invalid values throw `RangeError` from `aimd()`.
+
+- Additive increase: every successful task adds `1 / current` to the limit, so a full round of `current` successes adds 1, never above `max`. The limit stays an integer.
+- Multiplicative decrease: an overload error sets the limit to `max(min, floor(current · decrease))`, at most once per in-flight generation. Tasks that started before the last decrease cannot decrease it again, so a burst of concurrent overload errors decreases it once; a task started after it can.
+- Other errors change nothing. A throwing `isOverload` counts as an overload and the task rejects with what it threw.
+- A decrease never stops running tasks: new tasks start only when fewer than the new limit run, so `pending` can exceed `concurrency` for a while.
+- What counts is what the task function does: a task whose `signal` aborted while it ran still counts when its function settles. Tasks that never started count for nothing.
+- `setConcurrency(n)` detaches the strategy for good: tasks that settle later no longer change the limit.
+- The strategy is a spec, not shared state: each limiter that gets it (each key of a keyed limiter too) starts at `initial` and adapts on its own. `ConcurrencyStrategy`'s call shape is internal and may change; create strategies with `aimd`.
+
+#### `createKeyedLimiter(opts?)`
+
+Gives every key its own limiter, created on demand with the same options: all `createLimiter` options, plus:
+
+| Option        | Default  | Meaning                                                                               |
+| ------------- | -------- | ------------------------------------------------------------------------------------- |
+| `maxKeys`     | `1000`   | Most keys kept (integer ≥ 1 or `Infinity`); over it, idle keys are dropped LRU first. |
+| `idleTimeout` | `60_000` | Ms after which an idle key is dropped (number ≥ 0 or `Infinity`: never drop by time). |
+
+Invalid values, including invalid limiter options, throw `RangeError` from `createKeyedLimiter()`. Keys are compared like `Map` keys (`SameValueZero`), so any value can be a key; the `Key` type parameter defaults to `string`. The returned keyed limiter has:
+
+- `run(key, fn, { priority, signal }?)`: `run` on `key`'s limiter. An already aborted `signal` rejects with `AbortError` without creating the key.
+- `get(key)`: `key`'s `Limiter`, created on demand; use it to `pause`, `setConcurrency`, `onIdle` and so on for that key.
+- `delete(key)`: rejects the key's queued tasks with `QueueClearedError`, like `clear()`, and forgets the key; running tasks finish on the forgotten limiter. The next use of the key creates a new limiter.
+- `size`: number of live keys.
+
+Dropping keys:
+
+- Only idle keys (nothing queued or running) are dropped. A busy key is never dropped, so `size` can exceed `maxKeys` until keys become idle; then the least recently used idle ones go.
+- A key's idle time counts from when its last task settled or `get(key)` was last called; `run` and `get` both count as use for `maxKeys`.
+- Tasks run through `get(key).run(...)` keep the key from being dropped while they run, but the keyed limiter only notices them at its next call; prefer `run(key, ...)`.
+- Expired keys are dropped at the next call of `run`, `get` or `size`, never by a timer: an idle keyed limiter holds no timer and does not keep the process alive. In the meantime at most `maxKeys` idle limiters stay in memory.
+- A dropped key's limiter is forgotten with its state: the next use creates a fresh limiter (not paused, with the original `concurrency` and a fresh rate state).
+
+#### `mapLimit(items, limit, fn, opts?)`
+
+Calls `fn(item, index, signal)` for every item of an `Iterable` or `AsyncIterable`, at most `limit` at a time, and resolves with the results in input order. Items are pulled lazily as slots free up, so infinite iterables are fine.
+
+- By default (`stopOnError: true`) the first error rejects the result, aborts `signal` for running calls and closes the iterator.
+- `stopOnError: false` processes every item and rejects with an `AggregateError` (errors in input order) if any call failed.
+- `opts.signal` cancels the same way and rejects with `AbortError`.
+
+### `promisepilot/timing`
+
+Exports `debounceAsync`, `throttleAsync`, `latest`, `dedupe`, `AbortError` and the `DebouncedFn`, `DebounceOptions`, `ThrottleOptions` and `DedupeOptions` types.
+
+`debounceAsync`, `throttleAsync` and `latest` call `fn(...args, signal)`. The signal aborts with `AbortError` when the invocation is superseded or cancelled; pass it on to `fetch` and friends so superseded work is really cancelled. If `fn` doesn't need it, leave the parameter out: `debounceAsync(async (q: string) => …, 300)` returns a function of `(q: string)`. A function with optional or rest parameters must declare the `signal` as its last parameter, because it would otherwise receive the signal in one of them; TypeScript rejects it until it does.
+
+A newer invocation always **supersedes** one that is still running: its signal aborts and its result or error is ignored, so a stale result never resolves a caller.
+
+#### `debounceAsync(fn, wait, opts?)`
+
+Calls less than `wait` ms apart form a burst; the burst leads to one invocation of `fn`.
+
+| Option       | Default        | Meaning                                                                                                                                                              |
+| ------------ | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `leading`    | `false`        | Invoke on the first call of a burst.                                                                                                                                 |
+| `trailing`   | `true`         | Invoke with the last call's arguments when the burst ends (if a call is still waiting).                                                                              |
+| `maxWait`    | none           | Longest time a call waits for the trailing invocation while calls keep coming, ms.                                                                                   |
+| `superseded` | `'share'`      | `'share'`: superseded callers get the newer invocation's result. `'reject'`: they reject with `AbortError` at once (a waiting call as soon as a newer call arrives). |
+| `clock`      | `defaultClock` | Time source, for tests.                                                                                                                                              |
+
+With `trailing: false`, calls made during the burst don't invoke `fn`: they get the leading invocation's result (`'share'`) or reject with `AbortError` (`'reject'`).
+
+The returned function (`DebouncedFn`) also has:
+
+- `cancel()`: rejects every waiting caller and the callers of the running invocation with `AbortError`, and aborts its signal;
+- `flush()`: invokes waiting calls now and resolves with the result; with nothing waiting it resolves with the running invocation's result, or `undefined` when idle;
+- `pending`: `true` while a call waits for an invocation or an invocation runs.
+
+#### `throttleAsync(fn, interval, opts?)`
+
+Invocations start at least `interval` ms apart. With `leading` (default `true`) a call invokes at once when no invocation started in the last `interval` ms; calls in between wait, and with `trailing` (default `true`) the last one is invoked when the interval ends. Waiting callers share that invocation's result. Returns a `DebouncedFn`; options also take `clock`.
+
+#### `latest(fn)`
+
+Every call invokes `fn` at once and aborts the previous call's signal; the previous caller rejects with `AbortError` immediately, so only the latest call can resolve. `cancel()` aborts the running call.
+
+#### `dedupe(fn, opts?)`
+
+Calls with the same key that overlap share one call of `fn`. Errors are never cached: a failed call releases its key at once.
+
+| Option  | Default                | Meaning                                                                                                                              |
+| ------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `key`   | `JSON.stringify(args)` | `(...args) => string`. Pass your own when arguments are not plain JSON values.                                                       |
+| `ttl`   | `0`                    | Also reuse a successful result for `ttl` ms after it settled. `Infinity` keeps it forever (the cache then grows with every new key). |
+| `clock` | `defaultClock`         | Time source for `ttl`, for tests.                                                                                                    |
+
+### `promisepilot/cache`
+
+Exports `memoizeAsync`, `AbortError` and the `MemoizeOptions`, `MemoizedFn` and `CacheStatus`
+types. Not re-exported from `promisepilot`.
+
+#### `memoizeAsync(fn, opts?)`
+
+Calls `fn(...args, signal)` once per key and remembers successful results. `fn` may leave out the
+`signal` parameter (as with `debounceAsync`); a function with optional or rest parameters must
+declare it.
+
+| Option                 | Default                | Meaning                                                                                                    |
+| ---------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `key`                  | `JSON.stringify(args)` | `(...args) => unknown`: any `Map` key (compared with SameValueZero), so `(user) => user` keys by identity. |
+| `ttl`                  | `Infinity`             | How long a result is **fresh** after its call settled, ms.                                                 |
+| `staleWhileRevalidate` | `0`                    | How long after `ttl` a result is served **stale** while one background refresh runs, ms.                   |
+| `maxKeys`              | `1000`                 | Most settled keys kept (an integer ≥ 1 or `Infinity`); over it, least recently used are dropped.           |
+| `clock`                | `Date.now`             | Time source, for tests; only `now()` is used.                                                              |
+
+Invalid options throw `RangeError` (`Invalid ttl`, …) from `memoizeAsync()`. A call of the
+returned function (`MemoizedFn`), `(...args, signal?)`:
+
+- rejects with `AbortError` before anything else when `signal` is already aborted;
+- rejects with the error when the key cannot be computed (a throwing `key`, `JSON.stringify` of a
+  `bigint` or a cycle); it never throws synchronously;
+- with a **fresh** value, resolves with it; with a **stale** one, resolves with it at once and
+  starts one background refresh unless a call for the key is in flight; with a call in flight,
+  joins it; otherwise (missing or **expired**) calls `fn` with this caller's arguments;
+- counts as use of the key; so does the end of the key's call when the key keeps a value.
+
+Callers that wait for one call are its **waiters**. A waiter whose signal aborts rejects with
+`AbortError` at once (its listener removed); when no waiter is left, the call's signal aborts with
+the last waiter's `AbortError`, the key is released and the call's late result ignored. Callers
+without a signal and background refreshes never leave. Errors are never cached; a failed
+background refresh is swallowed and keeps the stale value until it expires. Settled keys over
+`maxKeys` are dropped least recently used first when a call settles; keys with a call in flight
+never are, so `size` may exceed `maxKeys` while calls are in flight. Expired keys are dropped on
+use, by a sweep at most once per `ttl + staleWhileRevalidate` ms, and by `size`. `this` is not
+forwarded. Members:
+
+- `delete(...args)`: forgets the key's value and call in flight; waiters still get that call's
+  result, which is not stored. A background refresh nobody waits for is aborted with `AbortError`.
+- `clear()`: `delete` for every key.
+- `status(...args)`: `'fresh'`, `'stale'` (also while its refresh runs), `'pending'` (a call would
+  join the call in flight) or `undefined` (a call would call `fn`). Touches nothing.
+- `size`: number of live entries (fresh, stale, in flight).
+
+A trailing `AbortSignal` passed to `delete` or `status` is ignored, like in a call.
+
+### `promisepilot/breaker`
+
+Exports `createBreaker`, `BreakerOpenError`, `AbortError` and the `Breaker`, `BreakerOptions` and `BreakerState` types.
+
+#### `createBreaker(opts?)`
+
+| Option             | Default            | Meaning                                                                                                                                                                  |
+| ------------------ | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `failureThreshold` | `5`                | Consecutive failures that open the breaker (integer ≥ 1). A success resets the count.                                                                                    |
+| `resetTimeout`     | `30_000`           | Time in ms the breaker stays open before it becomes half-open (finite, ≥ 0).                                                                                             |
+| `halfOpenMax`      | `1`                | Trial calls let through while half-open (integer ≥ 1). All must succeed to close.                                                                                        |
+| `isFailure`        | all but AbortError | `(err) => boolean`. Errors it rejects are neutral: neither a failure nor a success. Default: every error except one named `'AbortError'` (ours or an aborted `fetch`'s). |
+| `clock`            | `defaultClock`     | Time source, for tests (only `now()` is used).                                                                                                                           |
+
+Invalid values throw `RangeError`. The returned breaker has:
+
+- `run(fn, { signal }?)`: calls `fn(signal)` and settles with its result. When the breaker is open, or half-open with every trial place taken, it rejects at once with `BreakerOpenError` and `fn` is not called. `fn` gets `signal`, or a never-aborting one if none is given; the breaker leaves reacting to it to `fn` (it adds no abort listener and does not reject early).
+- `wrap(fn)`: returns a function with the same signature that goes through `run`.
+- `state`: `'closed'`, `'open'` or `'half-open'`.
+- `subscribe(cb)`: calls `cb(state)` on every state change and returns an unsubscribe function. Listeners are isolated: one that throws does not stop the others (its error is rethrown in a microtask).
+- `reset()`: forces closed and clears the counters; calls still in flight no longer count.
+
+How the states work:
+
+- **closed**: calls run. `failureThreshold` consecutive failures → open.
+- **open**: calls reject with `BreakerOpenError`. Its `retryAfter` is the time in ms until half-open. After `resetTimeout` the breaker becomes half-open; this happens when `state` is read or `run` is called, so an open breaker keeps no timer alive.
+- **half-open**: up to `halfOpenMax` trial calls run; other calls reject with `BreakerOpenError` with `retryAfter: 0`. All trials succeed → closed; any trial fails → open again with a fresh `resetTimeout`. A neutral trial frees its place for another one.
+
+Calls only count in the state they started in: failures that settle after the breaker opened don't restart `resetTimeout`, and calls started before a `reset()` are ignored.
+
+### `promisepilot/batch`
+
+Exports `batch`, `AbortError` and the `BatchedFn` and `BatchOptions` types.
+
+#### `batch(loadMany, opts?)`
+
+Returns `load(key, { signal }?)`, which loads `key` through the next batch, and `load.flush()`, which dispatches the pending batch now. `loadMany(keys, signal)` is called once per batch with distinct keys and returns either an array of values aligned with `keys` or a `Map` from key to value.
+
+| Option    | Default        | Meaning                                                                                                                                          |
+| --------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `maxSize` | `100`          | Distinct keys per batch (integer ≥ 1 or `Infinity`). The call that fills a batch dispatches it at once.                                          |
+| `maxWait` | `0`            | ms from a batch's first call to its dispatch (finite, ≥ 0). `0` dispatches on the next macrotask, like DataLoader. Later calls do not extend it. |
+| `key`     | the key itself | `(key) => unknown`: identity for dedupe within a batch, compared with SameValueZero. The first caller's key is the one sent to `loadMany`.       |
+| `clock`   | global timers  | Timer source for `maxWait`, for tests.                                                                                                           |
+
+Invalid values throw `RangeError`. Results:
+
+- Callers of the same key in one batch share its result. Nothing is cached across batches; wrap `load` in `dedupe` with a `ttl` for that.
+- An `Error` in place of a value rejects that key's callers only. A key missing from a `Map` rejects its callers with `Error('batch: no result for a key')`.
+- An array of the wrong length (or a result that is neither an array nor a `Map`) rejects every caller of the batch with a `TypeError`; so does a `loadMany` that rejects or throws, with its error.
+
+Cancellation:
+
+- An already aborted `signal` rejects with `AbortError` at once; the key never joins a batch.
+- A caller aborted before dispatch rejects at once and leaves the batch (its key too, if no other caller waits for it). A batch left empty is never dispatched.
+- A caller aborted after dispatch rejects at once. The `signal` given to `loadMany` aborts only when every caller of that batch has aborted.
+- Every abort listener is removed when its caller settles.
+
+### `promisepilot/hedge`
+
+Exports `hedge`, `hedged`, `AbortError` and the `HedgeOptions` and `PercentileDelay` types.
+
+#### `hedge(fn, opts)`
+
+Calls `fn(signal)` (the **primary**) and, while no attempt has succeeded, calls it again (a
+**hedge**) `delay` ms after the previous attempt started, up to `maxHedges` times. Every attempt
+gets its own signal.
+
+| Option      | Default                       | Meaning                                                                                                                    |
+| ----------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `delay`     | required                      | ms before each next hedge (finite, ≥ 0; `0` hedges on the next timer tick), or `{ percentile, window?, initial }` (below). |
+| `maxHedges` | `1`                           | Extra attempts (integer ≥ 0; `0` never hedges).                                                                            |
+| `signal`    |                               | Aborts the call and every running attempt.                                                                                 |
+| `clock`     | `Date.now`, the global timers | Time source, for tests.                                                                                                    |
+
+- The first success wins; the attempts still running are aborted with `AbortError('Another attempt won')`. The winner's signal is never aborted, so a `fetch` response body stays readable.
+- A failed attempt (a rejection or a synchronous throw) does not stop the others. Once every started attempt has failed, the call rejects with the primary's error and no further hedge starts.
+- An already aborted `signal` rejects with `AbortError` without calling `fn`. A later abort rejects at once, clears the hedge timer and aborts every running attempt. The abort listener is removed when the call settles, and late results or rejections of losers are ignored.
+- `hedge` keeps no history: with a percentile delay it always waits `initial`.
+- Invalid options reject with `RangeError` without calling `fn`.
+
+#### `hedged(fn, opts)`
+
+Returns a function with `fn`'s arguments (minus the trailing signal) whose every call is hedged
+like `hedge`. `opts` are those of `hedge` without `signal`; invalid ones throw `RangeError`.
+
+With `delay: { percentile, window = 100, initial }`, the function records the latency of every call's
+winning attempt (from that attempt's start to its success) in a ring buffer of the latest `window`
+latencies, shared by all its calls. Until `window / 5` are recorded it waits `initial` ms; then it
+waits the `percentile` (0–100, nearest rank: `95` is p95, `100` the slowest) of the buffer, read
+whenever a hedge is scheduled. Failed and aborted calls record nothing.
+
+### `promisepilot/observe`
+
+Exports `observeRetry`, `observeHedge`, `observeLimiter`, `observeKeyedLimiter`, `observeBreaker`,
+`observeMemoized` and the `PilotEvent`, `PilotAttributes`, `OnEvent`, `Observer`, `AttemptInfo`
+and `ObserveOptions` types. It is not re-exported from `promisepilot`. See [Observability](#observability) for the event
+model.
+
+```ts
+interface PilotEvent {
+  type: 'start' | 'wait' | 'attempt' | 'finish'
+  id: number // operation id, unique per process
+  time: number // clock.now() when it happened (ended)
+  error?: unknown // failed attempt or finish
+  attributes: PilotAttributes // Record<string, string | number | boolean>
+}
+type Observer = OnEvent | { onEvent: OnEvent; around?: <T>(info: AttemptInfo, fn: () => T) => T }
+interface AttemptInfo {
+  id: number
+  attempt: number
+  attributes: PilotAttributes
+}
+interface ObserveOptions {
+  name?: string
+  clock?: Clock
+} // clock: only now() is used
+```
+
+#### `observeRetry(observer, opts?)` and `observeHedge(observer, opts?)`
+
+Return functions with the exact signatures of `retry` and `hedge`. Retry: the caller's `onRetry`
+still runs; an attempt cut by `attemptTimeout` ends `timeout` when the timeout hits, even if `fn`
+ignores its signal. Hedge: losers still running when an attempt wins end `aborted` (before
+`finish`).
+
+#### `observeLimiter(limiter, observer, opts?)`, `observeKeyedLimiter(keyed, observer, opts?)`, `observeBreaker(breaker, observer, opts?)`
+
+Return drop-in instances: `run` is observed, `wrap` (and a keyed limiter's `get(key)`) go through it,
+and every other member, getters included, is the instance's own. `observeKeyedLimiter` takes
+`keyAttribute?: (key) => string | undefined` to emit `promisepilot.key`.
+
+- A task aborted while queued, a call with an already aborted signal and a call the breaker refuses
+  emit `start` and `finish` only.
+- An attempt still running when its operation settles (a running limiter task whose signal aborts,
+  a hedge loser) ends with it; its late result is ignored.
+
+#### `observeMemoized(memoized, observer, opts?)`
+
+Returns a drop-in `MemoizedFn` (from [`promisepilot/cache`](#promisepilotcache)) of the same type:
+every call is an operation with source `cache` and no attempts or waits. Its `start` carries
+`promisepilot.cache.result`, read from `memoized.status(...args)` just before the call (without the
+caller signal): `'fresh'` → `hit`, `'stale'` → `stale`, `'pending'` → `join`, `undefined` → `miss`
+(also when the key cannot be computed: the call then rejects with that error). `finish` carries the
+outcome and duration; a caller abort, or an already aborted signal, finishes `aborted`. Background
+refreshes are not reported (no caller waits for them). `delete`, `clear`, `status` and a live
+`size` are the original's. It does not import `memoizeAsync`.
+
+```ts
+import { memoizeAsync } from 'promisepilot/cache'
+import { observeMemoized } from 'promisepilot/observe'
+
+const getUser = observeMemoized(memoizeAsync(fetchUser, { ttl: 60_000 }), log, { name: 'users' })
+```
+
+### `promisepilot/distributed`
+
+Exports `createDistributedLimiter`, `memoryRateStore`, `AbortError` and the `DistributedLimiter`,
+`DistributedLimiterOptions`, `RateRule`, `RateStore`, `Runner` and `Clock` types. Not re-exported
+from `promisepilot`.
+
+#### `createDistributedLimiter(opts)`
+
+| Option     | Default                       | Meaning                                                                   |
+| ---------- | ----------------------------- | ------------------------------------------------------------------------- |
+| `store`    | required                      | The `RateStore` every process shares.                                     |
+| `limit`    | required                      | Starts per window per key (integer ≥ 1).                                  |
+| `interval` | required                      | Window length in ms (finite, > 0).                                        |
+| `prefix`   | `'promisepilot:'`             | Prepended to every key in the store.                                      |
+| `failOpen` | `false`                       | Run tasks when the store fails, instead of rejecting with its error.      |
+| `clock`    | `Date.now`, the global timers | Timers for the waits the store returns, for tests (the store keeps time). |
+
+Invalid `limit` or `interval` throw `RangeError` from `createDistributedLimiter()`. The returned
+limiter has:
+
+- `run(key, fn, { signal }?)`: waits until the store records a start for `prefix + key`, then calls
+  `fn(signal)` and settles with its result. `fn` gets `signal`, or one that never aborts.
+- `get(key)`: a `Runner` (`{ run(fn, { signal }?) }`) bound to `key`.
+
+Waiting:
+
+- Per key, callers wait in FIFO order; only the first (the **head**) calls `store.take`. `0` starts
+  the head's task and the next caller asks at once; a wait of `w` ms sets one timer, then the head
+  asks again. No jitter.
+- Nothing is kept for a key nobody waits for: no timer, no queue. An idle limiter holds no timer.
+- An already aborted `signal` rejects with `AbortError` without touching the store. A later abort
+  while waiting rejects at once and leaves the queue; if the head aborts while its `take` is in
+  flight and the store records a start, that start goes to the next caller (or is lost if there is
+  none, which errs on the side of the remote quota). Once `fn` has been called, the abort is up to
+  `fn` and its signal. Each waiting caller has one `abort` listener, removed when it leaves the
+  queue.
+- A store error rejects the head with that error, or runs it with `failOpen: true`; the next caller
+  then asks the store again.
+
+#### `memoryRateStore({ clock }?)`
+
+A `RateStore` in memory: the sliding window of `{ limit, interval }` per key on `clock` (default:
+`Date.now`). For tests (with `createManualClock`) and single-process use. Keys whose last start
+expired are dropped by a sweep on `take`, at most once per `interval`; no timer runs.
+
+#### `RateStore`
+
+To write your own store, implement `take(key, { limit, interval }): Promise<number>`: atomically,
+when fewer than `limit` starts were recorded for `key` in the last `interval` ms, record one and
+resolve `0`; otherwise record nothing and resolve the ms until a start may happen.
+
+### `promisepilot/fetch`
+
+Exports `createFetch`, the `Fetch`, `FetchOptions`, `RequestMeta`, `Runner`, `RetryOptions` and
+`Observer` types, and `AbortError`, `RetryError` and `TimeoutError`. It is not re-exported from
+`promisepilot`. See [Wrapped fetch](#wrapped-fetch).
+
+```ts
+type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+interface RequestMeta {
+  method: string
+  url: URL
+  headers: Headers
+} // method in upper case
+interface Runner {
+  run<T>(fn: (signal: AbortSignal) => Promise<T>, opts?: { signal?: AbortSignal }): Promise<T>
+}
+interface FetchOptions {
+  fetch?: Fetch // default globalThis.fetch, read at every call
+  retry?: false | (Omit<RetryOptions, 'signal'> & { methods?: string[]; statuses?: number[] })
+  timeout?: number // ms per attempt, until the response headers
+  limiter?: Runner | ((request: RequestMeta) => Runner | undefined)
+  dedupe?: boolean | { key?: (request: RequestMeta) => string } // default false
+  onEvent?: Observer
+  name?: string // promisepilot.name of its events
+  clock?: Clock
+}
+function createFetch(opts?: FetchOptions): Fetch
+```
+
+With `dedupe`, a joined caller's own signal does not abort its body after the call resolved; call
+`res.body?.cancel()` to stop reading. Callers joined by dedupe add no events of their own.
+
+## Testing your code
+
+Every function that waits takes a `clock` option. Pass the manual clock from `promisepilot/testing` and drive time yourself, without global fake timers:
+
+```ts
+import { createLimiter, debounceAsync, retry } from 'promisepilot'
+import { createManualClock } from 'promisepilot/testing'
+
+const clock = createManualClock()
+const limiter = createLimiter({ rate: { limit: 1, interval: 1000 }, clock })
+
+const first = limiter.run(task)
+const second = limiter.run(task)
+await clock.advance(1000) // the second task starts at t = 1000
+
+const search = debounceAsync(fetchResults, 300, { clock })
+const results = search('query')
+await clock.advance(300) // the debounced call runs now
+
+// Run retry pauses to completion; `random` makes jitter deterministic.
+const done = retry(flakyTask, { clock, random: () => 0.5 })
+await clock.runAll()
+```
+
+Always `await` `advance` and `runAll`: between timers they let pending promise callbacks run, so a follow-up timer (the next retry pause, the next queued task) is scheduled and fires within the same call when it is due.
+
+### `promisepilot/testing`
+
+Exports `createManualClock` and the `ManualClock`, `ManualClockOptions` and `Clock` types. It is not re-exported from `promisepilot`, so it never ends up in production bundles.
+
+#### `createManualClock(opts?)`
+
+Returns a `ManualClock`: a `Clock` whose time starts at `opts.now` (default `0`) and only moves when you say so.
+
+- `advance(ms)`: moves time forward by `ms` (finite, ≥ 0, else `RangeError`), firing every timer due on the way in due-time order (scheduling order on ties), with `now()` at each timer's due time. Returns a promise; rejects with the error a timer throws.
+- `runAll()`: fires every scheduled timer, including the ones they schedule, until none is left; time ends at the last one. Rejects after 10 000 timers, so a timer that keeps rescheduling itself fails the test instead of hanging it.
+- `timers`: number of timers scheduled and not yet fired or cleared; `0` means nothing was left behind.
+- `now()`, `setTimeout(fn, ms)`, `clearTimeout(id)`: the `Clock` interface. Negative and `NaN` delays count as `0`.
+
+The clock yields to the real event loop (`setImmediate`, or `setTimeout(0)` where it is missing), so don't combine it with global fake timers. It only drives the timers of functions you pass it to.
+
+## Migrating
+
+```sh
+npx @promisepilot/migrate src
+```
+
+[`@promisepilot/migrate`](https://github.com/nightlightmare/promisepilot/tree/main/packages/migrate#readme) is a codemod (on jscodeshift) that rewrites `p-retry`, `p-limit`, `p-throttle` and `p-debounce` code to promisepilot. It rewrites a construct only when the result behaves the same, writes old defaults out explicitly, and leaves everything else as it was with a `// TODO(promisepilot-migrate): …` comment, so nothing changes behaviour silently. Commit first (it refuses to write to a dirty git tree), try `--dry`, then install `promisepilot`, run your formatter and resolve the TODOs its summary lists.
+
+promisepilot is an independent library, not a fork or a drop-in replacement of the packages below. Its functions cover the same jobs with different defaults and a shared cancellation model, so moving over is mostly mechanical but worth a look at the notes.
+
+| From                                                      | To                                                                       |
+| --------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `pRetry(fn, { retries })`                                 | `retry(fn, { retries })`                                                 |
+| `pTimeout(promise, { milliseconds })`                     | `withTimeout(promise, milliseconds)`                                     |
+| `delay(ms)`                                               | `sleep(ms)`                                                              |
+| `pLimit(4)(fn)`                                           | `createLimiter({ concurrency: 4 }).run(fn)`                              |
+| `new PQueue({ concurrency, intervalCap, interval })`      | `createLimiter({ concurrency, rate: { limit: intervalCap, interval } })` |
+| `pMap(items, fn, { concurrency })`                        | `mapLimit(items, concurrency, fn)`                                       |
+| `pThrottle({ limit, interval })(fn)`                      | `createLimiter({ rate: { limit, interval } }).wrap(fn)`                  |
+| `pDebounce(fn, 300)` or `debounce(asyncFn, 300)` (lodash) | `debounceAsync(fn, 300)`                                                 |
+
+### From `p-retry`
+
+```ts
+// Before
+import pRetry, { AbortError } from 'p-retry'
+await pRetry((attempt) => getReport(attempt), { retries: 5, minTimeout: 500, onFailedAttempt })
+
+// After
+import { retry, StopRetry } from 'promisepilot'
+await retry(({ attempt, signal }) => getReport(attempt, { signal }), {
+  retries: 5,
+  minDelay: 500,
+  jitter: 'none',
+  onRetry,
+})
+```
+
+| `p-retry`                                      | promisepilot                                                                                  |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `retries` (default `10`)                       | `retries` (default `3`)                                                                       |
+| `minTimeout` (default `1000`)                  | `minDelay` (default `200`)                                                                    |
+| `maxTimeout` (default `Infinity`)              | `maxDelay` (default `30_000`)                                                                 |
+| `factor` (default `2`)                         | `factor` (default `2`)                                                                        |
+| `randomize: false` (default) / `true`          | `jitter: 'none'` / `'full'` (default), `'equal'` or `'decorrelated'`                          |
+| `maxRetryTime`                                 | `totalTimeout` (rejects with `TimeoutError` and also stops a running attempt)                 |
+| `shouldRetry({ error, attemptNumber, … })`     | `shouldRetry(error, { attempt, retriesLeft, elapsed })`                                       |
+| `onFailedAttempt({ error, attemptNumber, … })` | `onRetry(error, { attempt, retriesLeft, elapsed, delay })`, only when another attempt follows |
+| `throw new AbortError(error)`                  | `throw new StopRetry(message, { cause: error })`                                              |
+| `signal`                                       | `signal`; the attempt also gets a `signal` that aborts with the run                           |
+| `input(attemptNumber)`                         | `fn({ attempt, retriesLeft, elapsed, signal })`                                               |
+| rejects with the last error                    | rejects with `RetryError` (`attempts`, last error as `cause`) when retries run out            |
+
+Other differences: promisepilot retries every error unless `shouldRetry` says otherwise (p-retry never retries non-network `TypeError`s; use `shouldRetry: retryOn.network()` for network errors only), honours `Retry-After`, and has `attemptTimeout`. `retryable(fn, opts)` wraps a function once instead of calling `pRetry` at every call site.
+
+`npx @promisepilot/migrate --only p-retry src` does this rewrite, writing p-retry's defaults out (`retries: 10, minDelay: 1000, maxDelay: Infinity, jitter: 'none'`) so the delays stay the same; its [README](https://github.com/nightlightmare/promisepilot/tree/main/packages/migrate#p-retry) lists every mapping and TODO.
+
+### From `p-limit`
+
+```ts
+// Before
+import pLimit from 'p-limit'
+const limit = pLimit(4)
+await Promise.all(urls.map((url) => limit(() => fetch(url))))
+
+// After
+import { createLimiter } from 'promisepilot'
+const limiter = createLimiter({ concurrency: 4 })
+await Promise.all(urls.map((url) => limiter.run((signal) => fetch(url, { signal }))))
+```
+
+- `limit(fn, ...args)` → `limiter.run(() => fn(...args))`, or wrap once: `const limited = limiter.wrap(fn)`.
+- `limit.activeCount` → `limiter.pending`; `limit.pendingCount` → `limiter.size`.
+- `limit.clearQueue()` → `limiter.clear()`; the cleared tasks reject with `QueueClearedError` instead of staying pending forever.
+- `limit.concurrency = n` → `limiter.setConcurrency(n)`; reading `limit.concurrency` → `limiter.concurrency`.
+- `limit.map(items, fn)` → `mapLimit(items, 4, fn)`, which also takes async iterables and a `signal`.
+- `limitFunction(fn, { concurrency })` → `createLimiter({ concurrency }).wrap(fn)`.
+- `npx @promisepilot/migrate --only p-limit src` makes these rewrites for you (`limit.map` becomes `Promise.all(Array.from(items, …limiter.run…))`, which shares the limiter's limit as `limit.map` did).
+
+### From `p-queue`
+
+```ts
+// Before
+import PQueue from 'p-queue'
+const queue = new PQueue({ concurrency: 2, intervalCap: 10, interval: 1000 })
+await queue.add(() => fetch(url), { priority: 1 })
+
+// After
+import { createLimiter } from 'promisepilot'
+const limiter = createLimiter({ concurrency: 2, rate: { limit: 10, interval: 1000 } })
+await limiter.run((signal) => fetch(url, { signal }), { priority: 1 })
+```
+
+- `add(fn, { priority, signal })` → `run(fn, { priority, signal })`; `fn` gets the signal in both.
+- `addAll(fns)` → `Promise.all(fns.map((fn) => limiter.run(fn)))`.
+- `pause()` / `start()` → `pause()` / `resume()`; `autoStart` is the same option.
+- `clear()` → `clear(reason?)`, which rejects the queued tasks with `QueueClearedError` (p-queue leaves their promises pending).
+- `onEmpty()`, `onIdle()`, `size` and `pending` keep their names and meaning.
+- `queue.concurrency = n` → `limiter.setConcurrency(n)`; reading `queue.concurrency` → `limiter.concurrency`.
+- `timeout` → wrap the task: `limiter.run((signal) => withTimeout((s) => task(s), 5000, { signal }))`.
+- Rate limit: p-queue's default fixed windows can start up to `2 × intervalCap` tasks around a window boundary; promisepilot always uses a sliding window, like `new PQueue({ …, strict: true })`, so it may start some tasks a little later. `carryoverIntervalCount` has no equivalent: the window counts starts, not running tasks.
+- Events (`active`, `completed`, `error`, …) and `onSizeLessThan` have no equivalent yet.
+
+### From `p-debounce` and `p-throttle`
+
+```ts
+// Before
+import pDebounce from 'p-debounce'
+const search = pDebounce((query: string) => api.search(query), 300)
+
+// After
+import { debounceAsync } from 'promisepilot'
+const search = debounceAsync(
+  (query: string, signal: AbortSignal) => api.search(query, { signal }),
+  300,
+)
+```
+
+- `pDebounce(fn, wait, { before: true })` → `debounceAsync(fn, wait, { leading: true })`.
+- Unlike `p-debounce`, a newer invocation aborts the one still running, so a slow stale response can't resolve your callers. Take the `signal` as the last parameter and pass it on to really cancel the request; a function that doesn't need it can leave it out.
+- `pDebounce.promise(fn)` (share the running call) → `dedupe(fn, { key: () => '' })`.
+- `p-throttle` queues every call and limits how many start per interval; that is a rate limit, so use `createLimiter({ rate: { limit, interval } }).wrap(fn)`. `throttleAsync` is different: calls inside the interval are merged into one trailing invocation and share its result. `throttled.abort()` → `limiter.clear()`.
+
+## Comparison
+
+How promisepilot and the libraries it replaces handle size, cancellation, listener leaks and
+composition, measured by a script in this repository on every CI run (ADR 42). Each cell is a
+measurement; the scenarios are in
+[`packages/promisepilot/bench/compare/`](https://github.com/nightlightmare/promisepilot/tree/main/packages/promisepilot/bench/compare).
+
+<!-- comparison:start -->
+<!-- Generated by `pnpm --filter promisepilot compare --write` (packages/promisepilot/bench/compare/); do not edit by hand. -->
+
+| Job         | Library                               |                      Size | `AbortSignal` | Abort while waiting | Listeners left | Composition |
+| ----------- | ------------------------------------- | ------------------------: | ------------- | :-----------------: | -------------: | :---------: |
+| Retry       | promisepilot `retry`                  |                   1.21 kB | per call      |          ✓          |              0 |             |
+| Retry       | `p-retry`                             |                   1.76 kB | per call      |          ✓          |              0 |             |
+| Concurrency | promisepilot `createLimiter`          |                   1.25 kB | per call      |          ✓          |              0 |     3/3     |
+| Concurrency | `p-limit`                             |                   0.80 kB | no¹           |          —          |              — |     2/3     |
+| Concurrency | `p-queue`                             |                   3.40 kB | per call      |          ✓          |              0 |     3/3     |
+| Concurrency | `bottleneck`                          | 14.61 kB (light: 6.95 kB) | no²           |          —          |              — |     1/3     |
+| Rate limit  | promisepilot `createLimiter` (`rate`) |                   1.25 kB | per call      |          ✓          |              0 |             |
+| Rate limit  | `p-throttle`                          |                   1.42 kB | per instance³ |          ✗          |              1 |             |
+| Rate limit  | `bottleneck`                          | 14.61 kB (light: 6.95 kB) | no²           |          —          |              — |             |
+| Debounce    | promisepilot `debounceAsync`          |                   0.78 kB | no⁴           |          —          |              — |             |
+| Debounce    | `p-debounce`                          |                   0.59 kB | per instance⁵ |          ✗          |              0 |             |
+| Memoize     | promisepilot `memoizeAsync`           |                   0.96 kB | per call      |          ✓          |              0 |     3/3     |
+| Memoize     | `p-memoize`                           |                   0.85 kB | no⁶           |          —          |              — |      —      |
+
+- **Size**: min+gzip of the typical import, bundled by `size-limit`.
+- **`AbortSignal`**: whether a call takes a signal, or only the function or queue it goes through.
+- **Abort while waiting**: an abort during a queue, rate-limit, backoff or debounce wait rejects before the wait ends, the task never runs, and the next task still runs. Memoize: one of two callers sharing a call aborts; it rejects at once, and the other still gets the value.
+- **Listeners left**: `abort` listeners left on one long-lived signal after 10 000 operations.
+- **Composition**: concurrency rows: retry around a limited call of the same family; how many of the backoff, the queued attempt and the running attempt one outer abort stops. Memoize: `latest` around the memoized function; whether a newer call rejects the older caller at once, leaves a call another caller still waits for running, and cancels a call nobody waits for any more.
+- **—**: no signal for the operation.
+
+¹ `p-limit` takes no signal; `limit.clearQueue()` drops every queued task.
+
+² `bottleneck` takes no signal; `limiter.stop()` drops every waiting job of the limiter, and a job `expiration` fails a job that runs too long.
+
+³ `p-throttle` takes one signal per throttle: aborting it rejects every pending call of every function it throttles. It adds one `abort` listener per signal and removes it when the signal aborts or the throttled functions are garbage-collected.
+
+⁴ `debounceAsync` takes no caller signal: `debounced.cancel()` rejects every waiting caller, and `fn` gets a signal that aborts when its invocation is superseded or cancelled.
+
+⁵ `p-debounce` takes one signal per debounced function: aborting it rejects every waiting call, and every later call rejects at once.
+
+⁶ `p-memoize` takes no signal: a caller cannot leave a shared call, and the call is never cancelled; `pMemoizeClear(memoized)` empties the cache.
+
+Node 24; `bottleneck` 2.19.5, `p-debounce` 6.0.0, `p-limit` 7.3.3, `p-memoize` 9.0.0, `p-queue` 10.0.0, `p-retry` 9.0.0, `p-throttle` 8.1.1; promisepilot from this commit's build. Method and details: [docs/benchmarks.md](https://github.com/nightlightmare/promisepilot/blob/main/docs/benchmarks.md#comparison).
+<!-- comparison:end -->
+
+## Benchmarks
+
+On 100 000 micro-tasks the limiter is as fast as `p-limit` and 2–4× faster than `p-queue`; `bottleneck` took 3–4 ms per task in the same run (300–410 s per 100 000), about 1 000× the limiter's time. A successful `retry` call adds about 0.5 µs. Numbers and method: [docs/benchmarks.md](https://github.com/nightlightmare/promisepilot/blob/main/docs/benchmarks.md). Run them with `pnpm --filter promisepilot bench` (the core lives in `packages/promisepilot` of a pnpm workspace).
+
+## More from nightlightmare
+
+<!-- more-from:start -->
+
+- [llmmend](https://github.com/nightlightmare/llmmend): repair JSON and parse streams from any LLM provider (TypeScript and Python)
+- [frontstash](https://github.com/nightlightmare/frontstash): typed browser storage, CSV and XLSX export that opens correctly in Excel, downloads
+- [russkit](https://github.com/nightlightmare/russkit): Russian requisites, amounts in words, plurals, phones and name declension (TypeScript and Python)
+
+<!-- more-from:end -->
+
+## License
+
+MIT © nightlightmare
+
+# @promisepilot/otel
+
+OpenTelemetry spans for [promisepilot](https://github.com/nightlightmare/promisepilot#readme): one
+span per operation (a retried call, a limited task, a `createFetch` request), one child span per
+attempt, and waits as span events.
+
+- One function, `otelObserver()`, ≤ 0.6 kB min+gzip. No runtime dependencies.
+- Peers: `@opentelemetry/api` `^1.9.0` and `promisepilot` `>=0.2.0 <1`.
+- With no SDK registered, the API's tracer is a no-op: nothing is recorded and nothing is kept.
+
+```sh
+npm i @promisepilot/otel @opentelemetry/api promisepilot
+```
+
+## Setup with the Node SDK
+
+```ts
+// instrumentation.ts: load it first (`node --import ./instrumentation.js app.js`).
+import { NodeSDK } from '@opentelemetry/sdk-node'
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http'
+import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node'
+
+new NodeSDK({
+  traceExporter: new OTLPTraceExporter(),
+  instrumentations: [getNodeAutoInstrumentations()],
+}).start()
+```
+
+```ts
+// app.ts
+import { createLimiter, retryOn } from 'promisepilot'
+import { createFetch } from 'promisepilot/fetch'
+import { observeLimiter, observeRetry } from 'promisepilot/observe'
+import { otelObserver } from '@promisepilot/otel'
+
+const otel = otelObserver() // the global tracer '@promisepilot/otel'
+
+const fetch = createFetch({ onEvent: otel, name: 'github' })
+const retry = observeRetry(otel, { name: 'users' })
+const db = observeLimiter(createLimiter({ concurrency: 4 }), otel, { name: 'db' })
+
+await retry(({ signal }) => api.getUser(id, { signal }), { shouldRetry: retryOn.status() })
+```
+
+`otelObserver({ tracer?, tracerName? })`:
+
+| Option       | Default                                                                        |
+| ------------ | ------------------------------------------------------------------------------ |
+| `tracer`     | `trace.getTracer(tracerName)` from the global provider, read once              |
+| `tracerName` | `'@promisepilot/otel'`, the name of that global tracer (ignored with `tracer`) |
+
+One observer can serve any number of primitives; operation ids are unique per process.
+
+## What the spans look like
+
+A `GET` through `createFetch` (inside a request handler) whose first attempt got a 503:
+
+```
+GET /users/:id                         (your server span)
+└─ github                              INTERNAL  promisepilot.outcome=success attempts=2
+   ├─ github attempt                   ERROR     attempt=1 error.type=503 http.response.status_code=503
+   │  └─ GET                           CLIENT    (from the fetch/undici instrumentation)
+   ├─ ● promisepilot.wait              event     wait.kind=backoff duration_ms=143
+   └─ github attempt                   unset     attempt=2 http.response.status_code=200
+      └─ GET                           CLIENT
+```
+
+- **Operation span**: kind `INTERNAL`, named by `promisepilot.name` (the observer's `name` option)
+  or `promisepilot.<source>` (`promisepilot.retry`, `promisepilot.fetch`, ...). It starts at the
+  `start` event's time with its attributes, as a child of the context active at the call, and ends
+  at `finish` with the `finish` attributes.
+- **Attempt spans**: `<operation span name> attempt`, kind `INTERNAL`, children of the operation
+  span, started when the attempt starts and ended at its `attempt` event with that event's
+  attributes.
+- **Waits**: a span event `promisepilot.wait` on the operation span, at the time the wait began,
+  with `promisepilot.wait.kind` and `promisepilot.duration_ms`.
+- **Status**: outcomes `error`, `timeout` and `rejected` set status `ERROR` and record the error as an
+  `exception` event; `aborted` (a cancelled call, a losing hedge) leaves the status unset, and so does
+  `success`. A thrown value that is not an `Error` (a `Response`, a string) is recorded with its
+  `error.type` as `exception.type`.
+- **Times** are the events' `time` (epoch ms by default). With a custom `clock` in the observer's
+  options, keep it on epoch ms: attempt spans start at `Date.now()`.
+
+## Attributes
+
+Every span and span event carries the event's attributes, flat and ready for queries:
+
+| Attribute                    | On                          | Value                                                            |
+| ---------------------------- | --------------------------- | ---------------------------------------------------------------- |
+| `promisepilot.source`        | every span and wait         | `retry`, `hedge`, `limiter`, `keyed_limiter`, `breaker`, `fetch` |
+| `promisepilot.name`          | every span and wait         | the observer's `name` option, if given                           |
+| `promisepilot.key`           | every span and wait (keyed) | `keyAttribute(key)`, only if you give one                        |
+| `promisepilot.breaker.state` | operation (breaker)         | the breaker's state at the call                                  |
+| `promisepilot.attempt`       | attempt span                | 1-based attempt number                                           |
+| `promisepilot.attempts`      | operation span              | attempts started                                                 |
+| `promisepilot.wait.kind`     | wait event                  | `queue` or `backoff`                                             |
+| `promisepilot.duration_ms`   | spans and wait events       | measured duration                                                |
+| `promisepilot.outcome`       | spans                       | `success`, `error`, `aborted`, `timeout` or `rejected`           |
+| `error.type`                 | failed spans                | the error's `name`, or a thrown `Response`'s status (`'503'`)    |
+| `http.request.method`        | operation (fetch)           | upper-case method                                                |
+| `server.address`             | operation (fetch)           | host name (never the full URL)                                   |
+| `server.port`                | operation (fetch)           | port                                                             |
+| `http.response.status_code`  | spans (fetch)               | status of the response, when one arrived                         |
+
+## Attempt nesting via `around`
+
+`otelObserver()` returns `{ onEvent, around }`. The observers call `around(info, fn)` for every
+attempt; it starts the attempt span and runs `fn` with
+`context.with(trace.setSpan(operationContext, attemptSpan), fn)`, so anything that reads the active
+context inside the attempt (HTTP and database instrumentations, your own
+`tracer.startActiveSpan(...)`) creates its spans under the attempt span. With an async context
+manager (the Node SDK registers one) this holds across `await`.
+
+```ts
+await retry(async () => {
+  // A child of the current attempt span.
+  return tracer.startActiveSpan('parse', (span) => {
+    try {
+      return parse(data)
+    } finally {
+      span.end()
+    }
+  })
+})
+```
+
+## Memory
+
+Open spans are kept in a map by operation id and removed at `finish`, which every operation emits
+exactly once; attempt spans are removed at their `attempt` event. Events for an unknown id are
+ignored. A test runs 100 000 operations and checks the heap returns to its baseline.
+
+## License
+
+MIT
+
+# @promisepilot/redis
+
+A Redis, Valkey and Upstash **rate store** for
+[promisepilot](https://github.com/nightlightmare/promisepilot#distributed-rate-limits)'s
+distributed rate limiter. One Lua script keeps a sliding-window log per key, so "100 requests per
+minute per API key" holds across every process that shares the server.
+
+- Works with **ioredis** (and iovalkey), **node-redis** v4/v5 and **`@upstash/redis`**: pass the
+  client you already have.
+- Exactly the local `{ limit, interval }` semantics: at most `limit` starts in any `interval` ms,
+  measured by the server's clock, so machines with skewed clocks agree.
+- One key per call: works with Redis Cluster.
+- Zero dependencies, ESM and CJS with types, about 0.5 kB min+gzip.
+
+```sh
+npm install promisepilot @promisepilot/redis
+```
+
+## Usage
+
+```ts
+import { createDistributedLimiter } from 'promisepilot/distributed'
+import { redisStore } from '@promisepilot/redis'
+
+// At most 100 requests per minute per API key, across every process sharing this Redis.
+const quota = createDistributedLimiter({
+  store: redisStore(redis),
+  limit: 100,
+  interval: 60_000,
+})
+
+const call = (apiKey: string, path: string, signal?: AbortSignal) =>
+  quota.run(apiKey, (signal) => fetch(`${base}${path}`, { signal }), { signal })
+```
+
+`redisStore(client)` returns a `RateStore`; the limiter does the waiting (a local FIFO queue per
+key, one store request in flight per key per process). See the
+[promisepilot README](https://github.com/nightlightmare/promisepilot#distributed-rate-limits) for
+`run`, `get`, `prefix`, `failOpen` and abort handling.
+
+### ioredis or iovalkey
+
+```ts
+import { Redis } from 'ioredis' // or: import Redis from 'iovalkey'
+
+const store = redisStore(new Redis(process.env.REDIS_URL))
+```
+
+`new Cluster(...)` works the same way. The store calls `evalsha`/`eval` directly; it does not
+`defineCommand` anything on your client.
+
+### node-redis
+
+```ts
+import { createClient } from 'redis'
+
+const redis = createClient({ url: process.env.REDIS_URL })
+await redis.connect()
+const store = redisStore(redis)
+```
+
+### Upstash (edge runtimes)
+
+`@upstash/redis` talks HTTP, so the store runs wherever `fetch` does: Vercel Edge, Cloudflare
+Workers, Deno Deploy, Bun.
+
+```ts
+import { Redis } from '@upstash/redis'
+
+const store = redisStore(Redis.fromEnv()) // UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN
+```
+
+Each `take` is one HTTP request. A single-region database is recommended: Upstash notes that
+scripts like this one are more expensive with multi-region replication.
+
+### Other clients
+
+The client is recognised by its shape: a camel-case `evalSha` means node-redis, `defineCommand`
+means ioredis (positional `evalsha(sha, numKeys, key, ...args)`), anything else is called as
+`evalsha(sha, keys, args)` and `eval(script, keys, args)`. Wrap any other client to that last
+shape:
+
+```ts
+const store = redisStore({
+  evalsha: (sha, keys, args) => myClient.command('EVALSHA', sha, keys.length, ...keys, ...args),
+  eval: (script, keys, args) => myClient.command('EVAL', script, keys.length, ...keys, ...args),
+})
+```
+
+The script is sent with `EVALSHA` first; on a `NOSCRIPT` error (a new server, `SCRIPT FLUSH`, a
+failover) it is sent once with `EVAL`, which loads it. Any other error rejects `take` as is, and
+the limiter rejects the caller with it (or runs the task with `failOpen: true`).
+
+## Composing with a local limiter
+
+The distributed limiter limits the **rate** only. For "10 per second across the cluster, 4 at once
+per process", nest it inside a local `createLimiter`:
+
+```ts
+import { createLimiter } from 'promisepilot/limiter'
+
+const remote = createDistributedLimiter({ store: redisStore(redis), limit: 10, interval: 1000 })
+const local = createLimiter({ concurrency: 4 })
+
+const getUser = local.wrap((id: string) =>
+  remote.run('users-api', (signal) => api.getUser(id, { signal })),
+)
+```
+
+## How it works
+
+One sorted set per key. Each `take(key, { limit, interval })` runs one script atomically:
+
+1. read the server time (`TIME`, in µs);
+2. remove starts older than `interval` (`ZREMRANGEBYSCORE`) and count the rest (`ZCARD`);
+3. under `limit`: add this start (`ZADD`, scored by the time), set `PEXPIRE interval`, return `0`;
+4. otherwise return the ms until enough starts have expired, rounded up; nothing is recorded.
+
+Refused calls are not counted, so callers waiting for the quota do not eat it. The key expires
+`interval` ms after its last start, so idle keys cost nothing.
+
+**Memory is `O(limit)` per key**: up to `limit` small sorted-set members while the key is active.
+That suits API quotas (hundreds or a few thousand per window); for tens of thousands of starts per
+window per key, a counter-based algorithm would be cheaper.
+
+### Keys and Redis Cluster
+
+The key is the limiter's `prefix` (default `promisepilot:`) plus your key. The script touches that
+one key only, so it runs on Redis Cluster. To keep all limiter keys on one slot (for example to
+inspect them together), put a hash tag in the prefix:
+
+```ts
+createDistributedLimiter({
+  store: redisStore(cluster),
+  prefix: '{rate}:',
+  limit: 100,
+  interval: 60_000,
+})
+```
+
+## Supported servers
+
+- Redis ≥ 7 (scripts that call `TIME` need effect replication, the only mode since Redis 7);
+- Valkey ≥ 7.2;
+- Upstash (single region recommended).
+
+Tested in CI with ioredis and node-redis on Redis 7 and Valkey 8, and with `@upstash/redis` on
+the Upstash REST emulator.
+
+## License
+
+MIT
+
+# @promisepilot/react
+
+React hooks for [promisepilot](https://github.com/nightlightmare/promisepilot#readme):
+`useDebouncedAsync` and `useLatestAsync`. They render the state of an async function, keep stale
+results out of it by construction, and abort the running request on unmount.
+
+```sh
+npm install @promisepilot/react promisepilot
+```
+
+React 18 or 19, `promisepilot` 0.x as a peer. ESM and CommonJS, fully typed, no dependencies; about
+1.2 kB min+gzip together with the core functions they use.
+
+## A search box
+
+```tsx
+import { useDebouncedAsync } from '@promisepilot/react'
+
+function Search() {
+  const { status, data, error, run } = useDebouncedAsync(
+    (query: string, signal: AbortSignal) =>
+      fetch(`/search?q=${encodeURIComponent(query)}`, { signal }).then((r) => r.json()),
+    300,
+  )
+
+  return (
+    <>
+      <input onChange={(e) => run(e.target.value)} />
+      {status === 'pending' && <Spinner />}
+      {status === 'error' && <ErrorMessage error={error} />}
+      <Results items={data ?? []} />
+    </>
+  )
+}
+```
+
+Typing `abc` quickly sends one request for `abc`, 300 ms after the last keystroke. When a newer
+request starts while an older one is still running, the older one is aborted and its response never
+shows up. Results stay on screen while the next search loads and when it fails.
+
+`useLatestAsync(fn)` does the same without the delay: every `run` starts `fn` at once and aborts
+the previous call (like RxJS `switchMap`). Use it for tabs, selections and pagination.
+
+```tsx
+const user = useLatestAsync((id: string, signal: AbortSignal) => api.getUser(id, { signal }))
+useEffect(() => user.run(userId), [userId, user.run])
+```
+
+## API
+
+### `useDebouncedAsync(fn, wait, opts?)`
+
+Wraps `fn` in [`debounceAsync`](https://github.com/nightlightmare/promisepilot#async-debounce-that-understands-promises).
+Calls of `run` within `wait` ms of each other form a burst that leads to one invocation, by default
+at its end with the last call's arguments.
+
+- `opts.leading` (default `false`): invoke on the first call of a burst.
+- `opts.trailing` (default `true`): invoke at the end of a burst.
+- `opts.maxWait`: the longest a call waits for an invocation while calls keep coming, ms.
+- `opts.clock`: a `Clock` passed to `debounceAsync`; in tests, `createManualClock()` from
+  `promisepilot/testing`.
+
+Returns `{ status, data, error, run, cancel, flush }`. `flush()` invokes a waiting call now
+instead of at the end of the burst.
+
+### `useLatestAsync(fn)`
+
+Wraps `fn` in [`latest`](https://github.com/nightlightmare/promisepilot#only-the-latest-result).
+Returns `{ status, data, error, run, cancel }`.
+
+### Both
+
+- `fn` gets the arguments of `run` and an `AbortSignal` last. The signal aborts when a newer
+  invocation starts, on `cancel()`, on unmount and (for `useDebouncedAsync`) when `wait` or an
+  option changes. `fn` may leave the signal parameter out if it has no optional or rest
+  parameters; `run` takes `fn`'s parameters without the signal.
+- `fn` is read at invocation, so an inline arrow that changes every render is fine: it does not
+  restart the debounce, and the latest one runs.
+- `run`, `cancel` and `flush` keep their identity for the component's life, so they can go into
+  dependency arrays and `memo` props.
+- `status` is `'idle' | 'pending' | 'success' | 'error'`; `data` is `T | undefined`, `error` is
+  `unknown`.
+
+## State rules
+
+- `run(...)` sets `status: 'pending'` at once, also while the debounce is still waiting.
+- A success sets `status: 'success'` and `data`, and clears `error`.
+- A failure sets `status: 'error'` and `error`, and keeps the last `data`.
+- Only the latest `run` can change the state. Superseded, cancelled and unmounted invocations never
+  touch it, so a slow old response cannot overwrite a newer one.
+- An `AbortError` is never stored: if `fn` rejects with one (its own signal, a timeout of yours
+  that aborts), the state goes back as if the call was cancelled.
+- `cancel()` aborts the waiting and the running invocation and returns `status` to the last settled
+  one (`idle`, `success` or `error`), keeping `data` and `error`.
+- Changing `wait`, `leading`, `trailing`, `maxWait` or `clock` cancels the same way and creates a
+  new debounced function for the next `run`. Unmount cancels.
+
+## Why `run` returns nothing
+
+The core functions reject a superseded or cancelled caller with `AbortError`. In a component, every
+keystroke supersedes the previous one and every unmount cancels, so a `run` that returned the
+promise would turn `run(q).then(setItems)` into an unhandled rejection unless every call site
+catches it, and it would make it easy to put a stale result into state by hand. The hooks keep the
+promise inside and expose only the result of the latest call, so there is nothing to catch and
+nothing stale to race.
+
+## When to use the core directly
+
+Use `debounceAsync` or `latest` from `promisepilot` when you need the promise: to await the result
+in an event handler, to chain other work after it, or outside React. Create the wrapped function
+once (in `useMemo`, or outside the component), call it in an effect or a handler, catch
+`AbortError`, and call `.cancel()` in the effect's cleanup. For server data that should be cached,
+shared between components and refetched, use a data-fetching library; these hooks only coordinate
+one component's calls.
+
+## Server rendering and React Server Components
+
+Both builds start with `'use client'`. Nothing runs during render: no timers, no calls, so a server
+render returns `idle` state. Call `run` from event handlers and effects, not during render.
+
+## Testing
+
+Pass a manual clock and advance it inside `act`:
+
+```tsx
+import { act, renderHook } from '@testing-library/react'
+import { createManualClock } from 'promisepilot/testing'
+
+const clock = createManualClock()
+const { result } = renderHook(() => useDebouncedAsync(search, 300, { clock }))
+act(() => result.current.run('abc'))
+await act(() => clock.advance(300))
+```
+
+## License
+
+MIT
+
+# @promisepilot/migrate
+
+A codemod that moves code from `p-retry`, `p-limit`, `p-throttle` and `p-debounce` to
+[promisepilot](https://github.com/nightlightmare/promisepilot#readme).
+It rewrites a construct only when the result behaves the same; everything
+else stays as it was, with a `// TODO(promisepilot-migrate): …` comment that says what differs and
+what to do. It never changes behaviour silently.
+
+```sh
+npx @promisepilot/migrate src
+```
+
+Commit your work first: the codemod refuses to write to a git tree with uncommitted changes, so
+you can review its diff and revert it. Then install promisepilot, run your formatter and type
+checker, and resolve the TODOs. The summary at the end lists them with `file:line`.
+
+```sh
+npx @promisepilot/migrate --dry src    # see what would change, write nothing
+npx @promisepilot/migrate --print src/search.ts   # print the result instead of writing it
+```
+
+Node 20 or newer. Built on [jscodeshift](https://github.com/facebook/jscodeshift), its only
+dependency (downloaded once by `npx`).
+
+## Options
+
+`promisepilot-migrate [options] [paths...]`: paths are files or directories, default `.`.
+
+| Option                    | Meaning                                                                                                                                                                    |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-d`, `--dry`             | Change nothing; report what would change.                                                                                                                                  |
+| `-p`, `--print`           | Print the transformed sources instead of writing them (implies `--dry`).                                                                                                   |
+| `--only <list>`           | Comma-separated subset of `p-retry,p-limit,p-throttle,p-debounce`.                                                                                                         |
+| `--parser <name>`         | Force a parser for every file: `babel`, `ts`, `tsx` or `flow`. Default: by extension (`.ts`/`.mts`/`.cts` → `ts`, `.tsx` → `tsx`, else `babel`, which reads JSX and Flow). |
+| `--extensions <list>`     | File extensions to process. Default `js,jsx,mjs,cjs,ts,tsx,mts,cts`.                                                                                                       |
+| `--ignore-pattern <glob>` | Skip matching files; repeatable. `node_modules` and the files the working directory's `.gitignore` lists are always skipped.                                               |
+| `--run-in-band`           | Run in one process (for debugging).                                                                                                                                        |
+| `--force`                 | Run on a git tree with uncommitted changes.                                                                                                                                |
+| `--silent`                | No progress lines, only the summary.                                                                                                                                       |
+| `-h`, `--help`            | Show the usage.                                                                                                                                                            |
+| `-v`, `--version`         | Show the version.                                                                                                                                                          |
+
+Exit codes: `0` when no file failed (TODOs do not fail a run), `1` when a file failed to parse or
+transform, `2` on a usage error or uncommitted changes.
+
+The summary lists the files changed, unchanged, skipped (they load none of the packages) and
+failed; every TODO by kind with `file:line`; the source packages still imported; the differences
+that apply to every converted call; and the next steps.
+
+## What is converted
+
+| Package      | Status            |
+| ------------ | ----------------- |
+| `p-retry`    | converted (below) |
+| `p-limit`    | converted (below) |
+| `p-throttle` | converted (below) |
+| `p-debounce` | converted (below) |
+
+### `p-retry`
+
+`p-retry`'s defaults differ from `retry`'s (10 retries from 1 s doubling without a cap or jitter,
+against 3 from 200 ms with full jitter), so the codemod writes them out: the migrated call waits
+exactly as before, and you can drop the values you do not need.
+
+| `p-retry`                                                                                                                  | promisepilot                                                                                          |
+| -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `pRetry(input, options)`                                                                                                   | `retry(input, options)` (`pRetry<T>` keeps its type argument)                                         |
+| `makeRetriable(fn, options)`                                                                                               | `retryable(fn, options)`; a method reference or a `function` that reads `this` + TODO `retry-this`    |
+| an inline `input` with no parameter                                                                                        | unchanged                                                                                             |
+| an inline `input` with one parameter `n`                                                                                   | `({ attempt: n })` (both 1-based)                                                                     |
+| any other `input` `f` (a reference, a default or destructured parameter, a function using `arguments`)                     | `({ attempt }) => f(attempt)`; an expression other than a name or property chain + TODO `retry-input` |
+| `retries`, `factor`, `signal`                                                                                              | same name                                                                                             |
+| `minTimeout`, `maxTimeout`                                                                                                 | `minDelay`, `maxDelay`                                                                                |
+| no `retries`, `minTimeout`, `maxTimeout`, `randomize`                                                                      | `retries: 10`, `minDelay: 1000`, `maxDelay: Infinity`, `jitter: 'none'`                               |
+| `randomize: false`                                                                                                         | `jitter: 'none'`                                                                                      |
+| `randomize: true` or an expression                                                                                         | `jitter: 'full'` (or `x ? 'full' : 'none'`) + TODO `retry-randomize`                                  |
+| `maxRetryTime: Infinity`                                                                                                   | dropped (the default)                                                                                 |
+| `maxRetryTime: ms`                                                                                                         | `totalTimeout: ms` + TODO `retry-max-retry-time`                                                      |
+| `shouldRetry: ({ error, attemptNumber, retriesLeft }) => …` (only those keys, any local names)                             | `shouldRetry: (error, { attempt: attemptNumber, retriesLeft }) => …`                                  |
+| any other `shouldRetry`                                                                                                    | kept + TODO `retry-should-retry`                                                                      |
+| `onFailedAttempt`, `shouldConsumeRetry`, `unref`                                                                           | kept + TODO `retry-on-failed-attempt`, `retry-should-consume-retry`, `retry-unref`                    |
+| options in a variable, with a spread or an unknown key                                                                     | passed through + TODO `retry-options`                                                                 |
+| `new AbortError('message')` (a string or template literal)                                                                 | `new StopRetry('message')` + TODO `retry-stop`                                                        |
+| `new AbortError(x)`, any other `x`                                                                                         | `new StopRetry(undefined, { cause: x })` + TODO `retry-stop`                                          |
+| `x instanceof AbortError`                                                                                                  | `x instanceof StopRetry`                                                                              |
+| any other use (`AbortError` extended or passed around, `pRetry` exported, spread or missing arguments, `makeRetriable<T>`) | kept + TODO `retry-other` (for `AbortError`, on every use: it converts completely or not at all)      |
+
+`maxDelay: Infinity` is what `p-retry` used: `retry` accepts it and waits the same 1 s, 2 s, …,
+512 s for the default 10 retries (checked by a test against the real `p-retry`). `p-retry` caps every
+delay at `setTimeout`'s limit (2 147 483 647 ms, about 24.8 days) and `retry` does not, so when the
+options are literals whose longest delay could pass that limit (`retries: 30`, say) or are not all
+literals, the codemod writes `maxDelay: 2147483647` instead, which gives the same delays.
+
+`p-retry`'s `AbortError` and promisepilot's own `AbortError` (a cancellation) are unrelated; the
+codemod never imports promisepilot's, so the names do not collide.
+
+Differences that apply to every converted call, printed once in the summary: `retry` also retries
+`TypeError`s that are not network errors (`p-retry` rejected with them at once), honours a
+`Retry-After` on the error, and rejects with `RetryError` (the last error as its `cause`, every
+attempt in `attempts`) when retries run out, where `p-retry` rejected with the last error itself.
+
+### `p-limit`
+
+A limiter is converted completely or not at all: a `p-limit` limiter is a function and a
+promisepilot `Limiter` is an object, so converting only some uses would break the others. When one
+use of a limiter variable cannot be rewritten, the whole limiter stays as it was with the TODO
+`limit-kept` on its creation.
+
+| `p-limit`                                                                                                     | promisepilot                                                                                               |
+| ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `const limit = pLimit(n)` / `pLimit({ concurrency: n })` (`const` or `let`)                                   | `const limit = createLimiter({ concurrency: n })`                                                          |
+| `rejectOnClear` (a literal or a variable)                                                                     | dropped (`clear()` always rejects); TODO `limit-clear` on `clearQueue()` unless it was `true`              |
+| `limit(fn)`, `fn` an inline function without parameters (a `function` that reads no `arguments`)              | `limit.run(fn)`                                                                                            |
+| `limit(fn, ...args)` or any other `fn`                                                                        | `limit.run(() => fn(...args))`; TODO `limit-deferred` when `fn` or an argument may change before it starts |
+| `limit.activeCount` / `limit.pendingCount`                                                                    | `limit.pending` / `limit.size`                                                                             |
+| `limit.concurrency` (read)                                                                                    | unchanged                                                                                                  |
+| `limit.concurrency = n` (as a statement)                                                                      | `limit.setConcurrency(n)`                                                                                  |
+| `limit.clearQueue()`                                                                                          | `limit.clear()`                                                                                            |
+| `limit.map(items, mapper)`, `mapper` an identifier, a member chain or an inline function                      | `Promise.all(Array.from(items, (item, index) => limit.run(() => mapper(item, index))))`                    |
+| `limitFunction(fn, { concurrency })`                                                                          | `createLimiter({ concurrency }).wrap(fn)`; TODO `limit-function-clear` on `.clearQueue` uses of the result |
+| `pLimit(n)(fn, ...args)`                                                                                      | `createLimiter({ concurrency: n }).run(…)` as above                                                        |
+| a limiter reassigned, passed, returned, exported, typed, spread, written any other way, or another `map` call | kept + TODO `limit-kept` on its creation                                                                   |
+| anything else (`pLimit` passed around, an options object with other keys, a class field, …)                   | kept + TODO `limit-other`                                                                                  |
+
+`limit.map`'s rewrite is p-limit's own `map`: it shares the limit with every other task of the
+limiter. The parameter names avoid every name `mapper` uses (`item2`, `index2`), and a mapper with
+fixed parameters (inline, or a local `function` or `const`) gets only as many arguments as it
+declares, so TypeScript accepts the call. A limiter whose name is declared twice in one function
+(two blocks with `const limit`) is kept: scope analysis cannot tell the two apart. A call with
+`await` or `yield` in its arguments keeps its limiter too (the arguments cannot move into an
+arrow).
+
+Differences that apply to every converted limiter, printed once in the summary: `clear()` always
+rejects the queued calls (with `QueueClearedError`; `p-limit`'s `rejectOnClear: true` rejected with
+an `AbortError`); a synchronous `fn` still works at run time but TypeScript asks for a function
+that returns a promise. `limit.run(() => fn(...args))` and a member-chain mapper call `fn` as a
+method of its object (`api.get(path)`), where `p-limit` called it without `this`.
+
+### `p-throttle`
+
+A throttle shares one budget across every function it wraps; so does one limiter shared through
+`.wrap`. A throttle is converted with all of its uses or not at all.
+
+| `p-throttle`                                                                                                           | promisepilot                                                    |
+| ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `const throttle = pThrottle({ limit, interval })`                                                                      | `const throttle = createLimiter({ rate: { limit, interval } })` |
+| `throttle(fn)`                                                                                                         | `throttle.wrap(fn)`                                             |
+| inline `pThrottle({ limit, interval })(fn)`                                                                            | `createLimiter({ rate: { limit, interval } }).wrap(fn)`         |
+| `{ strict: true }` or `{ strict: false }`                                                                              | dropped (the window always slides)                              |
+| `{ signal }`, `{ onDelay }`, `{ weight }`                                                                              | kept + TODO `throttle-no-equivalent`                            |
+| options not an object literal (a variable, a spread, a computed key, a getter), or `limit`/`interval` missing          | kept + TODO `throttle-options`                                  |
+| a literal `limit` that is not an integer ≥ 1 or a literal `interval` that is not > 0 (`limit: 0`, `interval: 0`)       | kept + TODO `throttle-range`                                    |
+| the throttle used other than as `throttle(fn)` (exported, passed around, bound with `let`, called with more arguments) | kept + TODO `throttle-escapes`                                  |
+| `.isEnabled`, `.queueSize`, `.abort` on a throttled function bound with `const`                                        | TODO `throttle-property` at the use                             |
+| an inline `function` that reads `this`                                                                                 | converted + TODO `throttle-this`                                |
+| anything else (`pThrottle` passed around or exported, a named import)                                                  | kept + TODO `throttle-other`                                    |
+
+Differences that apply to every converted throttle, printed once in the summary: the window
+slides, at most `limit` starts in any `interval`. Non-strict `p-throttle` used fixed windows, which
+let up to twice `limit` calls start around a window boundary; strict `p-throttle` also spaced queued
+calls `interval / limit` apart once the window was full, so in a burst longer than `limit + 1` calls
+the later ones may now start sooner (never more than `limit` per `interval`). The wrapped function
+is called without the caller's `this`. A `limit` or `interval` that is not a literal cannot be
+checked: `createLimiter` throws a `RangeError` for a `limit` that is not an integer ≥ 1 or an
+`interval` that is not > 0. A synchronous `fn` still works, but TypeScript asks for one that returns
+a promise.
+
+### `p-debounce`
+
+| `p-debounce`                                                                                                                              | promisepilot                                          |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `pDebounce(fn, wait)`, `fn` an inline function with fixed parameters                                                                      | `debounceAsync(fn, wait)`                             |
+| `pDebounce(fn, wait)`, any other `fn` (a reference, a default, optional or rest parameter, a `function` that reads `this` or `arguments`) | `debounceAsync(fn, wait)` + TODO `debounce-fn-signal` |
+| `{ before: true }`                                                                                                                        | `{ leading: true, trailing: false }`                  |
+| `{ before: false }` or no options                                                                                                         | no options                                            |
+| `{ signal }`                                                                                                                              | dropped + TODO `debounce-signal`                      |
+| `pDebounce.promise(fn)` or `{ after: false }`                                                                                             | `dedupe(fn, { key: () => '' })`                       |
+| `pDebounce.promise(fn, { after: true })`                                                                                                  | kept + TODO `debounce-after`                          |
+| anything else (other options, an options variable, spread or missing arguments, type arguments, `pDebounce` passed around or exported)    | kept + TODO `debounce-other`                          |
+
+Differences that apply to every converted call, printed once in the summary: a newer invocation
+aborts the one still running (its `AbortSignal` fires) and its callers get the newer result, where
+`p-debounce` let both run; with `before: true`, calls in a burst whose leading call failed reject
+with its error, where `p-debounce` resolved them with `undefined`.
+
+### Imports
+
+- Recognised: `import pDebounce from 'p-debounce'` (any local name, or `{ default as x }`),
+  named and aliased imports (`import pRetry, { makeRetriable, AbortError as Stop } from 'p-retry'`,
+  `import { limitFunction } from 'p-limit'`), `const x = require('p-retry')`,
+  `const x = require('p-retry').default` and destructured `require`
+  (`const { default: x, AbortError } = require('p-retry')`) at the top level of the file.
+- New names come from `'promisepilot'` in the file's module system (`import` or `require`), merged
+  into an existing promisepilot import. A name already used in the file is imported under an alias
+  (`retry as pilotRetry`).
+- Only references that resolve to the import are rewritten: a local variable or parameter named
+  like it is left alone.
+- The source import is removed once nothing uses it; otherwise it stays next to the new one.
+
+## TODO comments
+
+A TODO is one line comment above the statement it concerns. Running the codemod again adds no
+second copy. Fix the code, then delete the comment.
+
+| Kind                         | Message                                                                                                                                    | Manual fix                                                                                                                                                                                                                                                                                      |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `retry-input`                | the input expression is now evaluated on every attempt: move it into a variable if that matters                                            | `p-retry` evaluated `pRetry(makeFn(), …)`'s `makeFn()` once; the rewrite calls it per attempt. If that matters, `const fn = makeFn()` before the call and pass `({ attempt }) => fn(attempt)`.                                                                                                  |
+| `retry-this`                 | retryable calls fn without `this`: bind the method if it reads `this`                                                                      | `makeRetriable` passed the wrapper's `this` on. If `fn` uses `this`, pass `client.get.bind(client)` or `(...args) => client.get(...args)`.                                                                                                                                                      |
+| `retry-randomize`            | jitter: 'full' waits a random 0-100 % of the delay (p-retry's randomize waited 100-200 %): check the delays                                | Keep `'full'` (shorter waits, as most retry advice suggests), or use `jitter: 'equal'` (50–100 %) with a doubled `minDelay` to stay close to the old 100–200 %.                                                                                                                                 |
+| `retry-max-retry-time`       | maxRetryTime is now totalTimeout: it also aborts the running attempt and rejects with TimeoutError                                         | `p-retry` let the running attempt finish and stopped retrying; `totalTimeout` aborts the attempt's signal and rejects with `TimeoutError`. Catch that, or drop the option.                                                                                                                      |
+| `retry-should-retry`         | shouldRetry now gets (error, { attempt, retriesLeft, elapsed }): rewrite it for these arguments                                            | `shouldRetry: (error, { attempt, retriesLeft }) => …`. Before `p-retry` 7 the callback got the error with `attemptNumber` and `retriesLeft` on it; `retryDelay`/`retriesConsumed` have no equivalent.                                                                                           |
+| `retry-on-failed-attempt`    | onFailedAttempt has no exact equivalent: move it to onRetry (not called after the last attempt)                                            | `onRetry: (error, { attempt, retriesLeft, delay }) => …` runs before each pause; for the last failure, catch the rejection (`RetryError`). Unlike `onFailedAttempt` it is not awaited.                                                                                                          |
+| `retry-should-consume-retry` | shouldConsumeRetry has no promisepilot equivalent: every failed attempt now uses a retry                                                   | Raise `retries`, or decide in `shouldRetry` and loop around `retry` yourself for failures that should not count.                                                                                                                                                                                |
+| `retry-unref`                | unref has no promisepilot equivalent: a pending retry keeps the process alive                                                              | Drop it, or abort a `signal` on shutdown so the pending pause ends.                                                                                                                                                                                                                             |
+| `retry-options`              | options passed through as is: rename minTimeout/maxTimeout/randomize/maxRetryTime and write out p-retry's defaults                         | Write the options as an object literal and run the codemod again, or rename them by hand and add `retries: 10, minDelay: 1000, maxDelay: Infinity, jitter: 'none'` where unset.                                                                                                                 |
+| `retry-stop`                 | retry rejects with this StopRetry (p-retry rejected with the error it wrapped): check what catches it                                      | Catch `StopRetry` (its `message` or `cause` holds what `AbortError` wrapped), or unwrap it: `catch (e) { throw e instanceof StopRetry && e.cause ? e.cause : e }`.                                                                                                                              |
+| `retry-other`                | this use of p-retry is not converted: rewrite it with retry or retryable by hand                                                           | Call `pRetry`/`makeRetriable` directly with literal arguments and run the codemod again, or convert by hand; replace `class X extends AbortError` with `extends StopRetry`.                                                                                                                     |
+| `limit-kept`                 | this limiter is kept: one of its uses cannot be converted (passed, returned, exported, reassigned, …); convert it to createLimiter by hand | Find the use the codemod could not map (see the `p-limit` table). Where the limiter only travels, pass the promisepilot limiter and change the callee to `limiter.run(() => fn(...args))`; then convert every use by hand.                                                                      |
+| `limit-clear`                | clear() rejects the queued calls with QueueClearedError (clearQueue() left them pending): handle that rejection where they are awaited     | The queued calls' promises now reject: catch `QueueClearedError` where they are awaited (`Promise.allSettled`, or `.catch((e) => { if (!(e instanceof QueueClearedError)) throw e })`).                                                                                                         |
+| `limit-deferred`             | fn and its arguments are now read when the task starts, not when it is queued: check they do not change in between                         | A queued task now reads `fn` and its arguments when it starts. If one can change in between (a loop counter declared with `var`, a mutated object), copy it into a `const` first: `const path = paths[i]; limit.run(() => fetch(path))`.                                                        |
+| `limit-function-clear`       | the wrapped function has no clearQueue(): keep the createLimiter in a variable and call its clear()                                        | `const limiter = createLimiter({ concurrency })`, `const limited = limiter.wrap(fn)`, and call `limiter.clear()`.                                                                                                                                                                               |
+| `limit-other`                | this use of p-limit is not converted: rewrite it with createLimiter by hand                                                                | Write the limiter as `const limit = pLimit(n)` with a plain call and run the codemod again, or convert it by hand.                                                                                                                                                                              |
+| `throttle-options`           | p-throttle options other than a literal { limit, interval, strict } are not converted: this throttle is kept                               | Write the options as a literal, `pThrottle({ limit: 2, interval: 1000 })`, and run the codemod again, or use `createLimiter({ rate: { limit, interval } })` and `.wrap` by hand.                                                                                                                |
+| `throttle-no-equivalent`     | signal, onDelay and weight have no promisepilot equivalent: this throttle is kept                                                          | Keep `p-throttle` for this throttle, or drop the option: for `signal`, pass a signal per call with `limiter.run((signal) => fn(…), { signal })`, or call `limiter.clear()` when it aborts; for `onDelay`, compare `limiter.size` before the call.                                               |
+| `throttle-range`             | createLimiter needs an integer limit ≥ 1 and an interval > 0: this throttle is kept                                                        | `interval: 0` throttles nothing: call the function directly. Otherwise pick an integer `limit` ≥ 1 and run the codemod again.                                                                                                                                                                   |
+| `throttle-escapes`           | this throttle is used other than as throttle(fn): it is kept; convert it and its uses by hand                                              | Make the throttle a `const` used only as `throttle(fn)` and run the codemod again, or convert it by hand: `createLimiter({ rate })`, every `throttle(fn)` → `limiter.wrap(fn)`, including in the modules it is passed to.                                                                       |
+| `throttle-property`          | isEnabled, queueSize and abort do not exist on a wrapped function: use the limiter's size, pause() or clear()                              | `queueSize` → `limiter.size`; `isEnabled = false` → `limiter.pause()` (queued calls wait instead of running unthrottled), `true` → `limiter.resume()`; `abort()` → `limiter.clear()` (queued calls reject with `QueueClearedError`).                                                            |
+| `throttle-this`              | the wrapped function no longer gets the caller's `this`: bind it to its object or rewrite it as an arrow function                          | `.wrap` calls `fn(...args)`. Refer to the object by name (`counter.count`), or wrap a bound function, `limiter.wrap(fn.bind(counter))`.                                                                                                                                                         |
+| `throttle-other`             | this use of p-throttle is not converted: rewrite it with createLimiter({ rate }) by hand                                                   | Import the default export (`import pThrottle from 'p-throttle'`) and call it directly, then run the codemod again, or use `createLimiter({ rate: { limit, interval } })` by hand.                                                                                                               |
+| `debounce-fn-signal`         | fn now gets an AbortSignal as an extra last argument: check it has no optional or rest parameter                                           | `debounceAsync` calls `fn(...args, signal)`. If `fn` has an optional, default or rest parameter (or reads `arguments`), the signal lands in it: wrap it, `debounceAsync((q) => search(q), 300)`, or use the signal.                                                                             |
+| `debounce-signal`            | the signal option was dropped: call the debounced function's cancel() when it aborts                                                       | `signal.addEventListener('abort', () => debounced.cancel(), { once: true })`.                                                                                                                                                                                                                   |
+| `debounce-after`             | pDebounce.promise with `after: true` has no promisepilot equivalent: kept as is                                                            | Keep `p-debounce` for this call, or queue the latest arguments yourself while a call runs.                                                                                                                                                                                                      |
+| `debounce-other`             | this use of p-debounce is not converted: rewrite it with debounceAsync by hand                                                             | Write the call with literal options (`{ before: true }` → `{ leading: true, trailing: false }`) and run the codemod again, or convert it by hand.                                                                                                                                               |
+| `namespace-import`           | `import * as` is not converted: import the default export by name and run the codemod again                                                | `import pDebounce from 'p-debounce'` (or `pLimit from 'p-limit'`, `pThrottle from 'p-throttle'`), then run the codemod again.                                                                                                                                                                   |
+| `re-export`                  | re-exports are not converted: re-export the promisepilot equivalent by hand                                                                | `export { debounceAsync } from 'promisepilot'` or `createLimiter` (the API differs, so check the importers).                                                                                                                                                                                    |
+| `dynamic-import`             | dynamic import() is not converted: convert the code that uses it by hand                                                                   | `const { debounceAsync } = await import('promisepilot')` and convert the calls.                                                                                                                                                                                                                 |
+| `require`                    | this require() is not converted: use a top-level `const x = require(…)` or destructure it                                                  | Move the `require` to a top-level `const`, then run the codemod again.                                                                                                                                                                                                                          |
+| `type-only`                  | a type from the source package is kept: use promisepilot's types instead                                                                   | `p-debounce`'s `Options` → `DebounceOptions`; `ReturnType<typeof pDebounce>` → `DebouncedFn<Args, Result>`; `p-retry`'s `Options` → `RetryOptions`; `p-limit`'s `LimitFunction` → `Limiter`; `p-throttle`'s `Options` → `LimiterOptions`, `ThrottledFunction<F>` → `F`. Then remove the import. |
+
+## Limits
+
+- **Node only**, 20 or newer.
+- **No `package.json` edits**: install `promisepilot` and remove the packages the summary says are
+  no longer imported with your package manager.
+- **Run your formatter**: the codemod reprints only what it changes (recast), in the file's quote
+  style and without semicolons when the file has none, but new objects may be laid out differently.
+- Version-dependent forms are rewritten only when their syntax proves the version; the codemod
+  does not read lockfiles.
+
+## With the jscodeshift CLI
+
+The transform is exported as CommonJS for existing jscodeshift pipelines:
+
+```sh
+npx jscodeshift -t node_modules/@promisepilot/migrate/dist/transform.cjs src
+```
+
+It picks the parser per file itself (`--promisepilotParser=ts` forces one), reads `--only`, reports
+each TODO through jscodeshift's report and counts them in its stats (shown in `--dry` runs).
+
+## License
+
+MIT

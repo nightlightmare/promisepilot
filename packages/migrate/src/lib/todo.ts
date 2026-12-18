@@ -17,6 +17,8 @@ export const TODO_MESSAGES = {
     'p-throttle options other than a literal { limit, interval, strict } are not converted: this throttle is kept',
   'throttle-no-equivalent':
     'signal, onDelay and weight have no promisepilot equivalent: this throttle is kept',
+  'throttle-range':
+    'createLimiter needs an integer limit ≥ 1 and an interval > 0: this throttle is kept',
   'throttle-escapes':
     'this throttle is used other than as throttle(fn): it is kept; convert it and its uses by hand',
   'throttle-property':

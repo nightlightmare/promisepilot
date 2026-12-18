@@ -44,6 +44,7 @@
     "test/fixtures/p-throttle/other-use.output.js",
     "test/fixtures/p-throttle/properties-cjs.output.js",
     "test/fixtures/p-throttle/properties.output.ts",
+    "test/fixtures/p-throttle/range.output.js",
     "test/fixtures/p-throttle/signal.output.ts",
     "test/fixtures/p-throttle/this-function.output.js"
   ]

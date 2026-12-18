@@ -1,5 +1,5 @@
 import type { ASTPath } from 'jscodeshift'
-import { nameOf, plainArguments, propertyKey, stringOf, type Node } from '../lib/ast'
+import { literalValue, nameOf, plainArguments, propertyKey, stringOf, type Node } from '../lib/ast'
 import { addTodo, parseExpression, readsOwn, type Context } from '../lib/context'
 import { referencesTo } from '../lib/sources'
 import type { TodoKind } from '../lib/todo'
@@ -50,9 +50,22 @@ function rateOptions(ctx: Context, node: Node): string[] | TodoKind {
   if (!keys.every((k: string | undefined) => k && KNOWN.has(k))) return 'throttle-options'
   if (!RATE_KEYS.every((k) => keys.includes(k))) return 'throttle-options'
   if (keys.some((k: string) => NO_EQUIVALENT.has(k))) return 'throttle-no-equivalent'
+  if (!node.properties.every(inRange)) return 'throttle-range'
   return node.properties
     .filter((p: Node) => propertyKey(p) !== 'strict')
     .map((p: Node) => ctx.j(p).toSource())
+}
+
+/**
+ * `false` for a literal `limit` or `interval` that p-throttle accepts but `createLimiter` rejects
+ * with a `RangeError` (a `limit` that is not an integer ≥ 1, an `interval` that is not > 0, such
+ * as `limit: 0` or `interval: 0`). Values that are not number literals cannot be checked.
+ */
+function inRange(prop: Node): boolean {
+  const value = literalValue(prop.value)
+  const key = propertyKey(prop)
+  if (typeof value !== 'number' || key === 'strict') return true
+  return key === 'limit' ? Number.isInteger(value) && value >= 1 : value > 0
 }
 
 /** `pThrottle(opts)` at `create`: converted with every use, or kept with a TODO. */

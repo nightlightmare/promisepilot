@@ -78,9 +78,9 @@ async function drive(make: (concurrency: number) => Limited, s: Scenario) {
     ),
   )
   const last = tasks('after', s.after)
-  await vi.advanceTimersByTimeAsync(
-    [...s.items, ...s.before, ...s.after].reduce((a, b) => a + b, 0) + 1,
-  )
+  // Until no timer is left: a fixed advance can end with a 0 ms timer still queued (concurrency 1,
+  // tasks of 0 ms), and the awaits below would then never settle.
+  await vi.runAllTimersAsync()
   return { results: await Promise.all([...first, mapped, ...last]), max }
 }
 

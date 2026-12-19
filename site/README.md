@@ -55,6 +55,10 @@ release).
 3. Demo scripts go in `site/src/` as TypeScript and import `promisepilot` or its subpaths.
 4. The sitemap, the nav, the home page's list and the e2e tests pick the page up from the
    registry. Run `pnpm site:build && pnpm site:test && pnpm site:e2e`.
+5. Once the page is deployed, list it in `sitePages` in `scripts/llms.mjs` (`llms.txt`'s
+   `## Optional`) and link it from its README section. `site/test/links.test.mjs` fails on any
+   `https://nightlightmare.github.io/promisepilot/` URL in `README.md`, `llms.txt` or the core's
+   `package.json` that the site does not build.
 
 No analytics, cookies, web fonts or third-party requests: the CSP in `pages.mjs` is
 `default-src 'self'`, with inline styles allowed for shiki's colours only.

@@ -2,6 +2,8 @@
 
 **Retry, rate limiting, concurrency, async debounce and timeouts with one coherent API built around `AbortSignal`.** Zero dependencies, under 6.5 kB min+gzip, runs everywhere.
 
+Docs, demos and the comparison: <https://nightlightmare.github.io/promisepilot/>
+
 ```sh
 npm install promisepilot
 ```

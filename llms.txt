@@ -50,6 +50,8 @@ Install with `npm i promisepilot`. Import from `promisepilot` or from a subpath 
 
 ## Optional
 
+- [Docs site](https://nightlightmare.github.io/promisepilot/): overview, the README's introduction and links to the API reference
+- [All READMEs in one file, on the site](https://nightlightmare.github.io/promisepilot/llms-full.txt): the same file as below, served from the docs site
 - [All READMEs in one file](https://github.com/nightlightmare/promisepilot/blob/main/llms-full.txt): the README above without badges, then every scoped package's README
 - [Changelog](https://github.com/nightlightmare/promisepilot/blob/main/packages/promisepilot/CHANGELOG.md): release history of the core
 - [Benchmarks](https://github.com/nightlightmare/promisepilot/blob/main/docs/benchmarks.md): limiter throughput method and results, detailed comparison tables

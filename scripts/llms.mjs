@@ -11,6 +11,21 @@ import { external, headings, mapLinks, repoPath, stripBadges } from './markdown.
 
 export const repo = 'https://github.com/nightlightmare/promisepilot'
 
+/** The docs site (site/, deployed to GitHub Pages). */
+export const site = 'https://nightlightmare.github.io/promisepilot/'
+
+/**
+ * Site pages for `## Optional`, by path below `site`. Only pages that are deployed belong here:
+ * site/test/links.test.mjs fails on a URL in llms.txt or the README that the site does not build.
+ */
+export const sitePages = [
+  {
+    path: '',
+    title: 'Docs site',
+    note: "overview, the README's introduction and links to the API reference",
+  },
+]
+
 /** Scoped packages, in the order llms-full.txt and the Packages list use. */
 export const packages = ['otel', 'redis', 'react', 'migrate']
 
@@ -132,6 +147,8 @@ export function generate(root) {
     '',
     '## Optional',
     '',
+    ...sitePages.map((p) => `- [${p.title}](${site}${p.path}): ${p.note}`),
+    `- [All READMEs in one file, on the site](${site}llms-full.txt): the same file as below, served from the docs site`,
     `- [All READMEs in one file](${repo}/blob/main/llms-full.txt): the README above without badges, then every scoped package's README`,
     `- [Changelog](${repo}/blob/main/packages/promisepilot/CHANGELOG.md): release history of the core`,
     `- [Benchmarks](${repo}/blob/main/docs/benchmarks.md): limiter throughput method and results, detailed comparison tables`,

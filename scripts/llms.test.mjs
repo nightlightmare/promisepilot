@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { absolutize, generate, packages, repo, run, sections } from './llms.mjs'
+import { absolutize, generate, packages, repo, run, sections, site, sitePages } from './llms.mjs'
 import { anchor, headings, stripBadges } from './markdown.mjs'
 
 const fixture = `# 🧭 promisepilot
@@ -161,6 +161,10 @@ describe('generate', () => {
     expect(index).toContain(
       `- [@promisepilot/migrate](${repo}/tree/main/packages/migrate#readme): The migrate package.`,
     )
+    expect(index).toContain(`## Optional\n\n- [Docs site](${site}): ${sitePages[0].note}\n`)
+    for (const page of sitePages)
+      expect(index).toContain(`- [${page.title}](${site}${page.path}): `)
+    expect(index).toContain(`- [All READMEs in one file, on the site](${site}llms-full.txt): `)
     const full = files['llms-full.txt']
     expect(full).not.toContain('img.shields.io')
     expect(full).toContain(`[the docs](${repo}/blob/main/docs/guide.md)`)

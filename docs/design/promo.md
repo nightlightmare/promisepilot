@@ -306,6 +306,9 @@ npm registry, the GitHub API and the linked documentation.
   `Retry-After` value, a slow tail (p95 latency) and an "outage" switch. Seeded PRNG.
 - Why: `fetch` is a documented option of `createFetch`; (b)/(c) add moving parts and (c) a
   dependency; (d) embeds a third party (Q30).
+- Amended at implementation: the failure control offers "a network error" (the server rejects
+  with a `TypeError`, like `fetch` does) next to 503 and 429, so the Retries scenario can show
+  network errors being retried and `RetryError` when they run out (ADR 44).
 
 ### Q21. Which scenarios?
 
@@ -321,6 +324,11 @@ npm registry, the GitHub API and the linked documentation.
      Events come from `onEvent` and the observers of `promisepilot/observe`.
 - Why: research §3, demo 2. `createFetch` has no hedging or breaker option (facts), so the demo
   composes the primitives; this pass does not change the library's API.
+- Amended at implementation: `observeHedge` returns a function with `hedge`'s signature, which
+  has no history, so it cannot observe `hedged` with a percentile delay. The Hedging scenario
+  keeps `hedged(..., { delay: { percentile: 95, initial: 50 } })` and takes its events from the
+  wrapped fetch's `onEvent`: every hedge attempt is its own fetch operation, and the loser's ends
+  `aborted`. The breaker's events come from `observeBreaker` and its `subscribe` (ADR 44).
 
 ### Q22. Is the code shown the code that runs?
 

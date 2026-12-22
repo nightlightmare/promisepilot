@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
-import { block, links, render, REPO, section } from '../content.mjs'
+import { block, links, render, REPO, section, snippet } from '../content.mjs'
 
 const dir = mkdtempSync(join(tmpdir(), 'site-content-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -40,6 +40,12 @@ mkdirSync(join(dir, 'docs'))
 writeFileSync(join(dir, 'docs/benchmarks.md'), '# Benchmarks\n\n## Results\n')
 mkdirSync(join(dir, 'packages/otel'), { recursive: true })
 writeFileSync(join(dir, 'packages/otel/README.md'), '# otel\n\n## Usage\n')
+writeFileSync(
+  join(dir, 'demo.ts'),
+  "import { x } from 'y'\n\n  // #region snippet\n  const a = 1\n\n  if (a) {\n    x(a)\n  }\n  // #endregion snippet\n",
+)
+writeFileSync(join(dir, 'none.ts'), 'const a = 1\n// #endregion snippet\n')
+writeFileSync(join(dir, 'empty.ts'), '// #region snippet\n\n// #endregion snippet\n')
 
 describe('section', () => {
   it('returns the heading and everything up to the next heading of its level', () => {
@@ -146,5 +152,16 @@ describe('render', () => {
 
   it('renders code in an unknown language as plain text', () => {
     expect(render('```brainfuck\n+++\n```')).toContain('+++')
+  })
+})
+
+describe('snippet', () => {
+  it('returns the region without its common indentation', () => {
+    expect(snippet('demo.ts', root)).toBe('const a = 1\n\nif (a) {\n  x(a)\n}')
+  })
+
+  it('fails when the region is missing or empty', () => {
+    expect(() => snippet('none.ts', root)).toThrow('none.ts: no "// #region snippet" region')
+    expect(() => snippet('empty.ts', root)).toThrow('empty.ts: the snippet region is empty')
   })
 })

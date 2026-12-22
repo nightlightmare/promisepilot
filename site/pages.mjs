@@ -15,6 +15,7 @@ import {
   comparisonPage,
 } from './comparison.mjs'
 import { block, links, read, render, REPO, section } from './content.mjs'
+import { demoPages } from './demos.mjs'
 import { migrateDescription, migratePage, migrateTitle } from './migrate.mjs'
 
 export const ORIGIN = 'https://nightlightmare.github.io'
@@ -77,7 +78,7 @@ function intro() {
 
 /**
  * @typedef {{ path: string, title: string, description: string, nav?: string, card?: string,
- *   lastmod?: string, article?: ReturnType<typeof loadArticles>[number],
+ *   script?: string, lastmod?: string, article?: ReturnType<typeof loadArticles>[number],
  *   body: (options: { sha: string, date: string, pages: Page[] }) =>
  *     { markdown: string, html?: string } }} Page
  */
@@ -119,6 +120,7 @@ export const registry = (articles = loadArticles()) => [
       return { markdown: links(raw, 'README.md') }
     },
   },
+  ...demoPages,
   {
     path: 'comparison/',
     nav: 'Comparison',
@@ -150,7 +152,15 @@ export const pages = registry()
 
 /** Header links: the registered pages in nav order, then the API reference and the repository. */
 function nav(current, list) {
-  const order = ['Home', 'Demos', 'Comparison', 'Benchmarks', 'Migrate', 'Articles']
+  const order = [
+    'Home',
+    'Debounce demo',
+    'Fetch demo',
+    'Comparison',
+    'Benchmarks',
+    'Migrate',
+    'Articles',
+  ]
   const local = order
     .map((label) => list.find((p) => p.nav === label))
     .filter(Boolean)
@@ -185,13 +195,14 @@ export const CSP =
 /**
  * One HTML page.
  *
- * @param {{ path: string | null, title: string, description: string, html: string }} page `path`
- *   null for 404.html, which has no canonical URL and no Markdown twin
+ * @param {{ path: string | null, title: string, description: string, html: string,
+ *   script?: string }} page `path` null for 404.html, which has no canonical URL and no Markdown
+ *   twin; `script` a module below `site/`, e.g. `src/demos/fetch/main.ts`
  * @param {{ sha: string, date: string, version: string, googleSiteVerification?: string,
  *   pages?: Page[] }} options `pages`: the registry for the nav, default `pages`
  */
 export function layout(page, options) {
-  const { path, title, description, html } = page
+  const { path, title, description, html, script } = page
   const depth = path === null ? 0 : path.split('/').length - 1
   const up = '../'.repeat(depth + 1)
   const token = verification(options.googleSiteVerification)
@@ -219,7 +230,9 @@ export function layout(page, options) {
     <meta name="twitter:description" content="${escape(description)}" />${
       token ? `\n    <meta name="google-site-verification" content="${token}" />` : ''
     }
-    <link rel="stylesheet" href="${up}src/style.css" />
+    <link rel="stylesheet" href="${up}src/style.css" />${
+      script ? `\n    <script type="module" src="${up}${script}"></script>` : ''
+    }
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>

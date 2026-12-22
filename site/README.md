@@ -58,13 +58,28 @@ promisepilot itself is aliased to `packages/promisepilot/src`, so demos run the 
 footer names the commit and the version in `packages/promisepilot/package.json` (the latest
 release).
 
+## Demos
+
+Each demo is a page in `site/demos.mjs` (its HTML and its `index.md`) and a folder in
+`site/src/demos/` with a `main.ts` that drives the page. The setup code a demo shows lives in its
+modules between `// #region snippet` and `// #endregion snippet`; `snippet(file)` in `content.mjs`
+extracts it at build time, so the page shows exactly the code that runs. Demos run on a scaled real
+clock (`shared/clock.ts`, the speed selector); the unit tests pass `createManualClock()` instead.
+
+- `/demos/stale-debounce/`: a timer-only debounce vs `debounceAsync` and `latest` over a mock
+  search API whose latency is a pure function of the query and a seed (`stale-debounce/api.ts`).
+- `/demos/fetch/`: `createFetch` against a flaky in-page server (`fetch/server.ts`, passed as
+  `createFetch({ fetch })`): retries, `Retry-After`, `hedged` and a circuit breaker, one module per
+  tab.
+
 ## Adding a page
 
 1. Add an entry to `registry()` in `pages.mjs`: `path` (below `/promisepilot/`, ending in `/`),
    `title` (also the page's `# heading`), `description`, `nav` (the header label, one of Home,
-   Demos, Comparison, Benchmarks, Migrate, Articles) and `card` (one line for the home page's list), and a
-   `body()` that returns `{ markdown }` (rendered with `render()`, also published as `index.md`) or
-   `{ markdown, html }` when the page needs its own HTML (a demo).
+   Debounce demo, Fetch demo, Comparison, Benchmarks, Migrate, Articles) and `card` (one line for
+   the home page's list), and a `body()` that returns `{ markdown }` (rendered with `render()`,
+   also published as `index.md`) or `{ markdown, html }` when the page needs its own HTML (a
+   demo).
 2. Build the Markdown from `section()` and `block()` where the text exists in the repository; put
    hand-written intros in `site/content/`. Pass it through `links()` with its source file.
 3. Demo scripts go in `site/src/` as TypeScript and import `promisepilot` or its subpaths.

@@ -8,6 +8,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
+import { alias } from './alias.mjs'
 import { BASE, commit, robots, sitemap, writePages } from './pages.mjs'
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url))
@@ -19,22 +20,11 @@ const { input, markdown } = writePages(here('.pages'), {
   googleSiteVerification: process.env.GOOGLE_SITE_VERIFICATION,
 })
 
-// The entries of packages/promisepilot/tsdown.config.ts.
-const subpaths = 'retry|limiter|timing|breaker|batch|hedge|distributed|testing|observe|fetch|cache'
-
 export default defineConfig({
   root: here('.pages'),
   base: BASE,
   publicDir: false,
-  resolve: {
-    alias: [
-      { find: /^promisepilot$/, replacement: here('../packages/promisepilot/src/index.ts') },
-      {
-        find: new RegExp(`^promisepilot/(${subpaths})$`),
-        replacement: here('../packages/promisepilot/src/$1/index.ts'),
-      },
-    ],
-  },
+  resolve: { alias },
   server: { fs: { allow: [here('..')] } },
   build: {
     outDir: here('dist'),

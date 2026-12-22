@@ -4,7 +4,12 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["node"],
     "declaration": false,
-    "isolatedDeclarations": false
+    "isolatedDeclarations": false,
+    // As alias.mjs does for Vite: the demos type-check against the commit's source.
+    "paths": {
+      "promisepilot": ["../packages/promisepilot/src/index.ts"],
+      "promisepilot/*": ["../packages/promisepilot/src/*/index.ts"]
+    }
   },
-  "include": ["src", "e2e", "playwright.config.ts"]
+  "include": ["src", "test/**/*.ts", "e2e", "playwright.config.ts"]
 }

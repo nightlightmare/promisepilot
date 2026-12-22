@@ -6,7 +6,16 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { sections } from '../scripts/llms.mjs'
 import { stripBadges } from '../scripts/markdown.mjs'
+import { articleList, articlePages, loadArticles } from './articles.mjs'
+import {
+  benchmarksDescription,
+  benchmarksPage,
+  benchmarksTitle,
+  comparisonMeta,
+  comparisonPage,
+} from './comparison.mjs'
 import { block, links, read, render, REPO, section } from './content.mjs'
+import { migrateDescription, migratePage, migrateTitle } from './migrate.mjs'
 
 export const ORIGIN = 'https://nightlightmare.github.io'
 export const BASE = '/promisepilot/'
@@ -67,21 +76,30 @@ function intro() {
 }
 
 /**
- * The page registry. `nav` puts a page into the header; pages that do not exist yet are not
- * listed (and so never linked).
- *
- * @type {{ path: string, title: string, description: string, nav?: string, card?: string,
- *   body: () => { markdown: string, html?: string } }[]}
+ * @typedef {{ path: string, title: string, description: string, nav?: string, card?: string,
+ *   lastmod?: string, article?: ReturnType<typeof loadArticles>[number],
+ *   body: (options: { sha: string, date: string, pages: Page[] }) =>
+ *     { markdown: string, html?: string } }} Page
  */
-export const pages = [
+
+/**
+ * The page registry. `nav` puts a page into the header; pages that do not exist yet are not
+ * listed (and so never linked). Articles (site/content/articles/) add `/articles/` and a page
+ * each; without articles there is neither.
+ *
+ * @param {ReturnType<typeof loadArticles>} [articles] newest first
+ * @returns {Page[]}
+ */
+export const registry = (articles = loadArticles()) => [
   {
     path: '',
     nav: 'Home',
     title: 'promisepilot: retry, rate limit, async debounce and timeouts around AbortSignal',
     description:
       'Retry with backoff, rate limiting, concurrency, async debounce and throttle, timeouts, circuit breaker, hedged requests, batching, caching and a wrapped fetch for TypeScript, built around AbortSignal. Zero dependencies.',
-    body() {
+    body({ pages }) {
       const others = pages.filter((p) => p.path && p.card)
+      const latest = pages.flatMap((p) => (p.article ? [p.article] : [])).slice(0, 3)
       const api = apiReference()
       const parts = [
         `# ${this.title}`,
@@ -89,6 +107,9 @@ export const pages = [
         section('README.md', 'Why'),
         others.length
           ? `## On this site\n\n${others.map((p) => `- [${p.nav ?? p.title}](${BASE}${p.path}): ${p.card}`).join('\n')}`
+          : '',
+        latest.length
+          ? `## Articles\n\n${articleList(latest, BASE)}\n\n[All articles](${BASE}articles/)`
           : '',
         '## API reference',
         'The reference is the README on GitHub and npm; the scoped packages have their own.',
@@ -98,13 +119,40 @@ export const pages = [
       return { markdown: links(raw, 'README.md') }
     },
   },
+  {
+    path: 'comparison/',
+    nav: 'Comparison',
+    ...comparisonMeta(),
+    card: 'size, AbortSignal support, aborts while waiting, leaked listeners and composition against p-retry, p-limit, p-queue and the others, measured on every commit.',
+    body: ({ sha, date }) => ({ markdown: comparisonPage({ sha, date }) }),
+  },
+  {
+    path: 'benchmarks/',
+    nav: 'Benchmarks',
+    title: benchmarksTitle,
+    description: benchmarksDescription,
+    card: 'limiter throughput on 100 000 micro-tasks against p-limit, p-queue and bottleneck, with the method and every recorded run.',
+    body: () => ({ markdown: benchmarksPage({ base: BASE }) }),
+  },
+  {
+    path: 'migrate/',
+    nav: 'Migrate',
+    title: migrateTitle,
+    description: migrateDescription,
+    card: 'run the @promisepilot/migrate codemod, see before/after examples from its tests, and the manual steps for p-queue, p-map, p-timeout and delay.',
+    body: () => migratePage(),
+  },
+  ...articlePages(articles, { base: BASE, render, escape }),
 ]
 
+/** The site's pages, with the articles in site/content/articles/. */
+export const pages = registry()
+
 /** Header links: the registered pages in nav order, then the API reference and the repository. */
-function nav(current) {
-  const order = ['Home', 'Demos', 'Comparison', 'Benchmarks', 'Migrate']
+function nav(current, list) {
+  const order = ['Home', 'Demos', 'Comparison', 'Benchmarks', 'Migrate', 'Articles']
   const local = order
-    .map((label) => pages.find((p) => p.nav === label))
+    .map((label) => list.find((p) => p.nav === label))
     .filter(Boolean)
     .map((p) =>
       p.path === current
@@ -139,6 +187,8 @@ export const CSP =
  *
  * @param {{ path: string | null, title: string, description: string, html: string }} page `path`
  *   null for 404.html, which has no canonical URL and no Markdown twin
+ * @param {{ sha: string, date: string, version: string, googleSiteVerification?: string,
+ *   pages?: Page[] }} options `pages`: the registry for the nav, default `pages`
  */
 export function layout(page, options) {
   const { path, title, description, html } = page
@@ -175,7 +225,7 @@ export function layout(page, options) {
     <a class="skip" href="#main">Skip to content</a>
     <header>
       <a class="brand" href="${BASE}">🧭 promisepilot</a>
-      <nav aria-label="Site"><ul role="list">${nav(path)}</ul></nav>
+      <nav aria-label="Site"><ul role="list">${nav(path, options.pages ?? pages)}</ul></nav>
     </header>
     <main id="main" tabindex="-1">
 ${html}
@@ -200,28 +250,34 @@ const notFound = {
  *
  * @param {string} dir
  * @param {{ sha: string, date: string, version: string, googleSiteVerification?: string }} options
+ * @param {Page[]} [list] the registry, default `pages`
  */
-export function writePages(dir, options) {
+export function writePages(dir, options, list = pages) {
   rmSync(dir, { recursive: true, force: true })
   const input = {}
   const markdown = {}
-  for (const page of pages) {
-    const body = page.body()
+  const opts = { ...options, pages: list }
+  for (const page of list) {
+    const body = page.body(opts)
     const html = body.html ?? render(body.markdown)
     mkdirSync(`${dir}/${page.path}`, { recursive: true })
-    writeFileSync(`${dir}/${page.path}index.html`, layout({ ...page, html }, options))
+    writeFileSync(`${dir}/${page.path}index.html`, layout({ ...page, html }, opts))
     input[page.path || 'index'] = `${dir}/${page.path}index.html`
     markdown[`${page.path}index.md`] = `${body.markdown.trim()}\n`
   }
-  writeFileSync(`${dir}/404.html`, layout(notFound, options))
+  writeFileSync(`${dir}/404.html`, layout(notFound, opts))
   input['404'] = `${dir}/404.html`
   return { input, markdown }
 }
 
-/** sitemap.xml listing every registered page. */
-export const sitemap = () => `<?xml version="1.0" encoding="UTF-8"?>
+/**
+ * sitemap.xml listing every registered page; articles carry their date as `lastmod`.
+ *
+ * @param {Page[]} [list] the registry, default `pages`
+ */
+export const sitemap = (list = pages) => `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${pages.map((p) => `  <url><loc>${url(p.path)}</loc></url>`).join('\n')}
+${list.map((p) => `  <url><loc>${url(p.path)}</loc>${p.lastmod ? `<lastmod>${p.lastmod}</lastmod>` : ''}</url>`).join('\n')}
 </urlset>
 `
 

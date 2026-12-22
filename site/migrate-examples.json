@@ -1,0 +1,50 @@
+[
+  {
+    "fixture": "p-retry/defaults",
+    "caption": "A bare `pRetry` call becomes `retry` with p-retry's defaults written out, so the attempts and delays stay the same."
+  },
+  {
+    "fixture": "p-retry/make-retriable",
+    "caption": "`makeRetriable` becomes `retryable`; with or without options, the p-retry defaults not given are written out."
+  },
+  {
+    "fixture": "p-retry/abort-error-cjs",
+    "caption": "In a CommonJS file the two `require` calls become one, and `AbortError` becomes `StopRetry` with a TODO: the call now rejects with the `StopRetry`, not the error it wrapped."
+  },
+  {
+    "fixture": "p-retry/max-retry-time",
+    "caption": "`maxRetryTime` becomes `totalTimeout` with a TODO, because it also aborts the running attempt and rejects with `TimeoutError`; `maxRetryTime: Infinity` is dropped."
+  },
+  {
+    "fixture": "p-retry/randomize",
+    "caption": "`randomize` becomes `jitter`, as a conditional when the value is not a literal, with a TODO because the random spread of the delays differs."
+  },
+  {
+    "fixture": "p-limit/basic-cjs",
+    "caption": "A CommonJS p-limit: calls with arguments become `limit.run`, `activeCount` and `pendingCount` become `pending` and `size`, and setting `concurrency` becomes `setConcurrency`."
+  },
+  {
+    "fixture": "p-limit/clear-queue",
+    "caption": "`clearQueue()` becomes `clear()` with a TODO: the cleared calls now reject with `QueueClearedError` instead of staying pending."
+  },
+  {
+    "fixture": "p-limit/component",
+    "caption": "In a React component, `limit.map` becomes `Promise.all` over `limit.run` calls, which share the limiter's concurrency as `limit.map` did."
+  },
+  {
+    "fixture": "p-throttle/inline",
+    "caption": "`pThrottle(options)(fn)` becomes `createLimiter({ rate }).wrap(fn)`; `strict: true` is dropped because promisepilot's rate window is always sliding."
+  },
+  {
+    "fixture": "p-throttle/signal",
+    "caption": "A throttle with a `signal` has no promisepilot equivalent, so it is kept as it was, with a TODO that says why."
+  },
+  {
+    "fixture": "p-debounce/before-true",
+    "caption": "`before: true` becomes `leading: true, trailing: false`, the same leading-edge behaviour."
+  },
+  {
+    "fixture": "p-debounce/promise",
+    "caption": "`pDebounce.promise` becomes `dedupe` with one shared key, so concurrent callers share the running call; `after: false`, the default, is dropped."
+  }
+]

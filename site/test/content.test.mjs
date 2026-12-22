@@ -125,6 +125,25 @@ describe('render', () => {
     expect(html).toMatch(/<div class="table" tabindex="0"><table>/)
   })
 
+  it('captions tables with the heading before them and scopes header cells', () => {
+    const html = render(
+      '| x |\n| - |\n| 0 |\n\n### `AbortSignal` support\n\n| a | b |\n| - | -: |\n| 1² | 2 |\n\nMore.\n\n| c |\n| - |\n| 3 |\n',
+    )
+    const tables = html.split('<table>').slice(1)
+    expect(tables).toHaveLength(3)
+    expect(tables[0]).not.toContain('<caption>')
+    expect(tables[1]).toContain('<caption><code>AbortSignal</code> support</caption>')
+    expect(tables[1]).toContain('<th scope="col">a</th><th scope="col" align="right">b</th>')
+    expect(tables[1]).toContain('<td>1²</td><td align="right">2</td>')
+    expect(tables[2]).toContain('<caption><code>AbortSignal</code> support, table 2</caption>')
+  })
+
+  it("replaces github-light's low-contrast orange", () => {
+    const html = render('```ts\nfunction f(a: number) {}\n```').toLowerCase()
+    expect(html).not.toContain('#e36209')
+    expect(html).toContain('#bc4c00')
+  })
+
   it('renders code in an unknown language as plain text', () => {
     expect(render('```brainfuck\n+++\n```')).toContain('+++')
   })

@@ -2,7 +2,8 @@ import { defineConfig, devices } from '@playwright/test'
 
 // End-to-end tests against `vite preview` of the built site (run `pnpm site:build` first).
 // Chromium only, to keep CI cheap (docs/design/promo.md Q24).
-const port = 4173
+// SITE_E2E_PORT moves the preview server, e.g. when another checkout's preview holds 4173.
+const port = Number(process.env.SITE_E2E_PORT ?? 4173)
 
 export default defineConfig({
   testDir: 'e2e',

@@ -42,6 +42,15 @@ for (const [path, colorScheme] of pages.flatMap((p) => [
     })
     await page.goto(path)
     await expect(page.locator('h1')).toHaveCount(1)
+    // Every table is captioned and every overflowing code block can be scrolled by keyboard.
+    expect(await page.locator('table:not(:has(> caption))').count()).toBe(0)
+    const stuck = await page
+      .locator('pre')
+      .evaluateAll(
+        (pres) =>
+          pres.filter((pre) => pre.scrollWidth > pre.clientWidth && pre.tabIndex !== 0).length,
+      )
+    expect(stuck).toBe(0)
     const { violations } = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'])
       .analyze()
@@ -57,6 +66,22 @@ test('the skip link moves focus to main', async ({ page }) => {
   await expect(page.locator('a.skip')).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.locator('main')).toBeFocused()
+})
+
+test('every page in the sitemap has an index.md twin', async ({ request }) => {
+  const twins = await Promise.all(
+    pages
+      .filter((p) => p.endsWith('/'))
+      .map(async (path) => {
+        const response = await request.get(`${path}index.md`)
+        return {
+          path,
+          status: response.status(),
+          heading: (await response.text()).startsWith('# '),
+        }
+      }),
+  )
+  expect(twins.filter((t) => t.status !== 200 || !t.heading)).toEqual([])
 })
 
 test('every internal link in site/dist resolves to a built file', () => {

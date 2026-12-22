@@ -56,3 +56,21 @@ describe.each(demoPages)('$path', (page) => {
     expect(withRegion.toSorted()).toEqual(modules.toSorted())
   })
 })
+
+describe('the fetch demo', () => {
+  it('has the tabs of the scenarios main.ts runs, in the same order', async () => {
+    const { SCENARIOS } = await import('../src/demos/fetch/model.ts')
+    const { fetchScenarios } = await import('../demos.mjs')
+    expect(fetchScenarios).toEqual(
+      SCENARIOS.map(({ id, label, module }) => ({ id, label, module })),
+    )
+  })
+
+  it('shows the README’s "What is retried" paragraph and fails when it is gone', async () => {
+    const { fetchDemo, paragraph } = await import('../demos.mjs')
+    expect(fetchDemo.body().markdown).toContain(paragraph('Wrapped fetch', '**What is retried.**'))
+    expect(() => paragraph('Wrapped fetch', '**Nothing like this.**')).toThrow(
+      'no paragraph starting with',
+    )
+  })
+})

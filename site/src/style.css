@@ -327,7 +327,7 @@ button:hover {
 }
 
 .timeline li,
-.log li {
+.log li:first-child {
   animation: appear 0.4s ease-out;
 }
 
@@ -349,4 +349,86 @@ button:hover {
   from {
     background: var(--mark);
   }
+}
+
+/* The fetch demo: ARIA tabs, the server's controls, the summary and the log. */
+[role='tablist'] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+[role='tab'] {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  border-color: var(--line);
+}
+
+[role='tab'][aria-selected='true'] {
+  border-color: var(--accent);
+  border-bottom: 3px solid var(--accent);
+  font-weight: 600;
+}
+
+[role='tabpanel'] h2 {
+  font-size: 1.2rem;
+}
+
+.server {
+  margin: 1rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.controls {
+  display: grid;
+  grid-template-columns: max-content minmax(8rem, 16rem) max-content;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+}
+
+.controls select,
+.controls .check {
+  grid-column: 2 / span 2;
+}
+
+.controls .check {
+  grid-column: 1 / span 3;
+}
+
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin: 0;
+}
+
+.summary div {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.summary dt {
+  color: var(--muted);
+}
+
+.summary dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.fetch-demo .log {
+  max-height: 24rem;
+  overflow-y: auto;
+}
+
+.log .result {
+  font-weight: 600;
+}
+
+.hint {
+  color: var(--muted);
+  margin: 0;
 }

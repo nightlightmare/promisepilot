@@ -73,10 +73,12 @@ export function createFlakyServer(opts: {
 
   const fetch = (input: RequestInfo | URL, init: RequestInit = {}) =>
     new Promise<Response>((resolve, reject) => {
-      const { signal } = init
+      const signal = init.signal ?? undefined
       const n = ++seen
       const url = input instanceof Request ? input.url : String(input)
-      const method = (init.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
+      const method = (
+        init.method ?? (input instanceof Request ? input.method : 'GET')
+      ).toUpperCase()
       onRequest?.({ n, method, url, signal })
       const fails = settings.outage || random() < settings.failureRate
       const slow = random() < settings.slowShare

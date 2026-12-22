@@ -26,6 +26,12 @@ and CI-checked (ADR 42); the codemod's examples are tested fixtures (ADR 41).
   `more-from` marker blocks, `docs/benchmarks.md`, package READMEs and codemod fixtures are read at
   build time; a missing heading, marker, fixture or linked repository path fails the build.
   Hand-written text is limited to page intros and demo explanations.
+- **Demos run the code they show**: each demo module's setup is in a `// #region snippet` region
+  that the build extracts into the page (`snippet()` in `site/content.mjs`); a module without one
+  fails the build. Amended at implementation of the fetch demo: hedging events come from
+  `createFetch`'s `onEvent` (one fetch operation per hedge attempt, the loser ends `aborted`),
+  because `observeHedge` observes `hedge`, not `hedged` with a percentile delay; the flaky
+  server can also fail with a network error (`TypeError`). No library API changed.
 - **English only**, no analytics, no third-party requests, WCAG 2.2 AA checked with axe in an
   end-to-end test.
 

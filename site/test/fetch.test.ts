@@ -175,7 +175,8 @@ describe('Hedging', () => {
     expect((await res).status).toBe(200)
     expect(requests.map((r) => r.signal?.aborted)).toEqual([true, false])
     const finishes = of(events, 'finish').map((e) => e.attributes['promisepilot.outcome'])
-    expect(finishes.toSorted()).toEqual(['aborted', 'success'])
+    expect(finishes).toHaveLength(2)
+    expect(finishes).toEqual(expect.arrayContaining(['aborted', 'success']))
     expect(clock.timers).toBe(0)
   })
 
@@ -232,6 +233,14 @@ describe('Circuit breaker', () => {
   })
 })
 
+/** What the log of "Send 20 requests" shows, per scenario (seed 1, the tab's preset). */
+const features = {
+  retries: { waits: true, waits2s: false, breaker: false, hedgeAborted: false, retried: true },
+  'retry-after': { waits: true, waits2s: true, breaker: false, hedgeAborted: false, retried: true },
+  hedging: { waits: false, waits2s: false, breaker: false, hedgeAborted: true, retried: true },
+  breaker: { waits: false, waits2s: false, breaker: true, hedgeAborted: false, retried: false },
+}
+
 describe('a run', () => {
   it.each(SCENARIOS)('$label: sends 20 requests and summarises them', async (scenario) => {
     const clock = createManualClock()
@@ -246,25 +255,20 @@ describe('a run', () => {
     expect(summary.requests).toBe(server.seen)
     expect(log.filter((l) => l.kind === 'result')).toHaveLength(20)
     // Newest first.
-    expect(log.map((l) => l.at)).toEqual(log.map((l) => l.at).toSorted((a, b) => b - a))
+    expect(log.every((l, i) => i === 0 || log[i - 1]!.at >= l.at)).toBe(true)
     expect(clock.timers).toBe(0)
-    const kinds = new Set(log.map((l) => l.kind))
-    if (scenario.id === 'breaker') {
-      expect(kinds).toContain('state')
-      expect(log.some((l) => l.text.includes('BreakerOpenError'))).toBe(true)
-      expect(log.some((l) => l.text === 'breaker → half-open')).toBe(true)
-      expect(summary.attempts).toBeLessThan(20)
-    } else {
-      expect(summary.attempts).toBeGreaterThan(20)
-      expect(server.seen).toBe(summary.attempts)
-    }
-    if (scenario.id === 'retries' || scenario.id === 'retry-after') expect(kinds).toContain('wait')
-    if (scenario.id === 'retry-after')
-      expect(log.filter((l) => l.kind === 'wait').every((l) => l.text.endsWith('2000 ms'))).toBe(
-        true,
-      )
-    if (scenario.id === 'hedging')
-      expect(log.some((l) => l.text.includes('aborted (AbortError)'))).toBe(true)
+    const has = (text: string) => log.some((l) => l.text.includes(text))
+    const waits = log.filter((l) => l.kind === 'wait')
+    expect({
+      waits: waits.length > 0,
+      waits2s: waits.length > 0 && waits.every((l) => l.text.endsWith('backoff 2000 ms')),
+      breaker:
+        has('breaker → open') && has('BreakerOpenError, retryAfter') && has('breaker → half-open'),
+      hedgeAborted: has('aborted (AbortError)'),
+      // Every attempt reaches the server, and more than one per call on average: retried or
+      // hedged. The breaker refuses most calls without an attempt.
+      retried: summary.attempts > 20 && server.seen === summary.attempts,
+    }).toEqual(features[scenario.id])
   })
 
   it(`keeps at most ${LOG_CAP} lines`, async () => {

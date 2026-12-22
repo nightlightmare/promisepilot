@@ -7,7 +7,12 @@ import { setup as breaker } from './breaker'
 import { setup as hedging } from './hedging'
 import { setup as retries } from './retries'
 import { setup as retryAfter } from './retry-after'
-import { createFlakyServer, DEFAULT_SETTINGS, type FlakyServer, type ServerSettings } from './server'
+import {
+  createFlakyServer,
+  DEFAULT_SETTINGS,
+  type FlakyServer,
+  type ServerSettings,
+} from './server'
 import type { DemoContext, Send } from './types'
 
 export interface Scenario {

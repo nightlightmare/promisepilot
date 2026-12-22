@@ -18,9 +18,11 @@ describe.each(demoPages)('$path', (page) => {
 
   it('is registered, linked from the home page and the nav, and has a Markdown twin', () => {
     expect(pages).toContain(page)
-    const home = pages.find((p) => p.path === '')
-    expect(home?.body().markdown).toContain(`](${BASE}${page.path}): ${page.card}`)
     const options = { sha: '', date: '', version: '0.0.0' }
+    const home = pages.find((p) => p.path === '')
+    expect(home?.body({ ...options, pages }).markdown).toContain(
+      `](${BASE}${page.path}): ${page.card}`,
+    )
     const other = layout({ path: '', title: 't', description: 'd', html: '' }, options)
     expect(other).toContain(`<a href="${BASE}${page.path}">${page.nav}</a>`)
     const own = layout({ ...page, html: '' }, options)

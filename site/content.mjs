@@ -87,12 +87,16 @@ const highlighter = await createHighlighter({
 
 /**
  * Markdown to HTML: code highlighted by shiki (light and dark themes, switched in CSS), headings
- * with GitHub's anchors as ids, tables wrapped so they scroll on narrow screens.
+ * with GitHub's anchors as ids, tables wrapped so they scroll on narrow screens, captioned with the
+ * heading before them (a second table under one heading gets ", table 2") and with
+ * `<th scope="col">` header cells.
  *
  * @param {string} markdown
  */
 export function render(markdown) {
   const seen = new Map()
+  /** The inline HTML of the last heading and how many tables followed it. */
+  let caption = { html: '', tables: 0 }
   const marked = new Marked({
     renderer: {
       heading({ tokens, depth, text }) {
@@ -100,21 +104,35 @@ export function render(markdown) {
         const count = seen.get(base) ?? 0
         seen.set(base, count + 1)
         const id = count ? `${base}-${count}` : base
-        return `<h${depth} id="${id}">${this.parser.parseInline(tokens)}</h${depth}>\n`
+        const html = this.parser.parseInline(tokens)
+        caption = { html, tables: 0 }
+        return `<h${depth} id="${id}">${html}</h${depth}>\n`
       },
       code({ text, lang }) {
         const language = highlighter.getLoadedLanguages().includes(lang ?? '') ? lang : 'text'
         return highlighter.codeToHtml(text, {
           lang: language,
           themes: { light: 'github-light', dark: 'github-dark-default' },
-          // github-light's orange (parameters) has 3.5:1 contrast on white; GitHub's darker
-          // "severe" orange meets WCAG AA.
+          // github-light's orange (parameters) is 3.5:1 on white; Primer's #bc4c00 passes AA.
           colorReplacements: { 'github-light': { '#e36209': '#bc4c00' } },
         })
       },
-      table(token) {
-        // The default table renderer, in a focusable box that scrolls horizontally.
-        return `<div class="table" tabindex="0">${new Marked().parser([token])}</div>\n`
+      table({ header, rows }) {
+        const cell = (c, tag) => {
+          const align = c.align ? ` align="${c.align}"` : ''
+          const scope = tag === 'th' ? ' scope="col"' : ''
+          return `<${tag}${scope}${align}>${this.parser.parseInline(c.tokens)}</${tag}>`
+        }
+        caption.tables += 1
+        const title = caption.html
+          ? `<caption>${caption.html}${caption.tables > 1 ? `, table ${caption.tables}` : ''}</caption>\n`
+          : ''
+        const head = `<thead>\n<tr>${header.map((c) => cell(c, 'th')).join('')}</tr>\n</thead>\n`
+        const body = rows.length
+          ? `<tbody>\n${rows.map((r) => `<tr>${r.map((c) => cell(c, 'td')).join('')}</tr>`).join('\n')}\n</tbody>\n`
+          : ''
+        // In a focusable box that scrolls horizontally.
+        return `<div class="table" tabindex="0"><table>\n${title}${head}${body}</table></div>\n`
       },
     },
   })

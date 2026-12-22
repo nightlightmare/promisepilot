@@ -175,6 +175,23 @@ th {
   background: var(--panel);
 }
 
+th[align='right'],
+td[align='right'] {
+  text-align: right;
+}
+
+th[align='center'],
+td[align='center'] {
+  text-align: center;
+}
+
+caption {
+  caption-side: top;
+  text-align: left;
+  font-weight: 600;
+  padding: 0.25rem 0;
+}
+
 blockquote {
   margin: 1rem 0;
   padding: 0 1rem;
@@ -431,4 +448,30 @@ button:hover {
 .hint {
   color: var(--muted);
   margin: 0;
+}
+
+/* Before/after code side by side on the migration page, stacked on narrow screens. */
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: 0 1rem;
+}
+
+.pair > div {
+  min-width: 0;
+}
+
+.pair pre {
+  margin-top: 0;
+  font-size: 0.8rem;
+}
+
+.pair .label {
+  margin: 0.5rem 0 0.25rem;
+  font-weight: 600;
+}
+
+.dated {
+  color: var(--muted);
+  font-size: 0.9em;
 }

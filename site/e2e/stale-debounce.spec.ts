@@ -1,3 +1,4 @@
+import { AxeBuilder } from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
 
 const PAGE = '/promisepilot/demos/stale-debounce/'
@@ -25,6 +26,9 @@ test('Replay at 1× ends with the Stale badge on the left only', async ({ page }
   await expect(fixed.locator('[data-caption]')).toHaveText('Results for "promise"')
   await expect(fixed.locator('[data-timeline]')).toContainText('aborted: "pro"')
   await expect(naive.locator('[data-timeline]')).not.toContainText('aborted')
+  // The filled-in demo (badge, results, timelines) is accessible too, not only the empty page.
+  const { violations } = await new AxeBuilder({ page }).include('.demo').analyze()
+  expect(violations.map((v) => v.id)).toEqual([])
   expect(errors).toEqual([])
 })
 

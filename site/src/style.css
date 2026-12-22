@@ -204,3 +204,149 @@ footer h2 {
     scroll-behavior: auto !important;
   }
 }
+
+/* Demos (docs/design/promo.md C, D). Status is always text; colour only repeats it. */
+.demo {
+  margin: 1.5rem 0;
+  padding: 1rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.toolbar [role='status'] {
+  flex-basis: 100%;
+  margin: 0;
+  min-height: 1.6em;
+  color: var(--muted);
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button,
+select,
+input[type='search'] {
+  padding: 0.35rem 0.7rem;
+  background: var(--bg);
+  border: 1px solid var(--muted);
+  border-radius: var(--radius);
+}
+
+button {
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--accent);
+}
+
+.sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.side h2 {
+  margin-top: 0;
+  font-size: 1.2rem;
+}
+
+.side h3 {
+  font-size: 1rem;
+  margin: 1rem 0 0.25rem;
+}
+
+.side label {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+
+.side input[type='search'] {
+  width: 100%;
+}
+
+.mode {
+  margin: 0 0 0.75rem;
+  padding: 0.25rem 0.75rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.mode label {
+  display: block;
+  margin: 0;
+}
+
+.output {
+  min-height: 12rem;
+}
+
+.badge {
+  display: inline-block;
+  margin: 0.5rem 0 0;
+  padding: 0.1rem 0.5rem;
+  color: var(--bad);
+  border: 2px solid var(--bad);
+  border-radius: var(--radius);
+  font-weight: 600;
+}
+
+.badge[hidden] {
+  display: none;
+}
+
+.caption {
+  margin: 0.5rem 0 0;
+  color: var(--muted);
+}
+
+.output ul {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+}
+
+.timeline,
+.log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: 0.85rem/1.5 var(--mono);
+}
+
+.timeline li,
+.log li {
+  animation: appear 0.4s ease-out;
+}
+
+.timeline .aborted,
+.log .bad {
+  color: var(--bad);
+}
+
+.timeline .rendered,
+.log .ok {
+  color: var(--ok);
+}
+
+.time {
+  color: var(--muted);
+}
+
+@keyframes appear {
+  from {
+    background: var(--mark);
+  }
+}

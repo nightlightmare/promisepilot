@@ -7,6 +7,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { sections } from '../scripts/llms.mjs'
 import { stripBadges } from '../scripts/markdown.mjs'
 import { block, links, read, render, REPO, section } from './content.mjs'
+import { demoPages } from './demos.mjs'
 
 export const ORIGIN = 'https://nightlightmare.github.io'
 export const BASE = '/promisepilot/'
@@ -71,7 +72,7 @@ function intro() {
  * listed (and so never linked).
  *
  * @type {{ path: string, title: string, description: string, nav?: string, card?: string,
- *   body: () => { markdown: string, html?: string } }[]}
+ *   script?: string, body: () => { markdown: string, html?: string } }[]}
  */
 export const pages = [
   {
@@ -98,11 +99,12 @@ export const pages = [
       return { markdown: links(raw, 'README.md') }
     },
   },
+  ...demoPages,
 ]
 
 /** Header links: the registered pages in nav order, then the API reference and the repository. */
 function nav(current) {
-  const order = ['Home', 'Demos', 'Comparison', 'Benchmarks', 'Migrate']
+  const order = ['Home', 'Debounce demo', 'Fetch demo', 'Comparison', 'Benchmarks', 'Migrate']
   const local = order
     .map((label) => pages.find((p) => p.nav === label))
     .filter(Boolean)
@@ -137,11 +139,12 @@ export const CSP =
 /**
  * One HTML page.
  *
- * @param {{ path: string | null, title: string, description: string, html: string }} page `path`
- *   null for 404.html, which has no canonical URL and no Markdown twin
+ * @param {{ path: string | null, title: string, description: string, html: string,
+ *   script?: string }} page `path` null for 404.html, which has no canonical URL and no Markdown
+ *   twin; `script` a module below `site/`, e.g. `src/demos/fetch/main.ts`
  */
 export function layout(page, options) {
-  const { path, title, description, html } = page
+  const { path, title, description, html, script } = page
   const depth = path === null ? 0 : path.split('/').length - 1
   const up = '../'.repeat(depth + 1)
   const token = verification(options.googleSiteVerification)
@@ -169,7 +172,9 @@ export function layout(page, options) {
     <meta name="twitter:description" content="${escape(description)}" />${
       token ? `\n    <meta name="google-site-verification" content="${token}" />` : ''
     }
-    <link rel="stylesheet" href="${up}src/style.css" />
+    <link rel="stylesheet" href="${up}src/style.css" />${
+      script ? `\n    <script type="module" src="${up}${script}"></script>` : ''
+    }
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>

@@ -107,6 +107,9 @@ export function render(markdown) {
         return highlighter.codeToHtml(text, {
           lang: language,
           themes: { light: 'github-light', dark: 'github-dark-default' },
+          // github-light's orange (parameters) has 3.5:1 contrast on white; GitHub's darker
+          // "severe" orange meets WCAG AA.
+          colorReplacements: { 'github-light': { '#e36209': '#bc4c00' } },
         })
       },
       table(token) {
@@ -116,4 +119,25 @@ export function render(markdown) {
     },
   })
   return marked.parse(markdown, { async: false })
+}
+
+/**
+ * The code a demo shows: the lines between `// #region snippet` and `// #endregion snippet` in
+ * `file`, without their common indentation. The page shows exactly the code that runs
+ * (docs/design/promo.md Q22); a module without the region fails the build.
+ *
+ * @param {string} file relative to the repository root, e.g. `site/src/demos/fetch/retries.ts`
+ */
+export function snippet(file, root = ROOT) {
+  const lines = read(file, root).split('\n')
+  const start = lines.findIndex((line) => line.trim() === '// #region snippet')
+  const end = lines.findIndex((line, i) => i > start && line.trim() === '// #endregion snippet')
+  if (start === -1 || end === -1) throw new Error(`${file}: no "// #region snippet" region`)
+  const body = lines.slice(start + 1, end)
+  const indent = Math.min(
+    ...body.filter((line) => line.trim()).map((line) => line.length - line.trimStart().length),
+  )
+  const code = body.map((line) => line.slice(indent)).join('\n')
+  if (!code.trim()) throw new Error(`${file}: the snippet region is empty`)
+  return code.replace(/^\n+|\s+$/g, '')
 }

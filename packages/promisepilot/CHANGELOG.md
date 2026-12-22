@@ -1,5 +1,11 @@
 # promisepilot
 
+## 0.3.1
+
+### Patch Changes
+
+- a5143ce: Package metadata: the npm page now links to the docs site (comparison, benchmarks, migration guide and demos), and the README links those pages from its sections. No code changes.
+
 ## 0.3.0
 
 ### Minor Changes

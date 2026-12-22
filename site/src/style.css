@@ -175,6 +175,23 @@ th {
   background: var(--panel);
 }
 
+th[align='right'],
+td[align='right'] {
+  text-align: right;
+}
+
+th[align='center'],
+td[align='center'] {
+  text-align: center;
+}
+
+caption {
+  caption-side: top;
+  text-align: left;
+  font-weight: 600;
+  padding: 0.25rem 0;
+}
+
 blockquote {
   margin: 1rem 0;
   padding: 0 1rem;

@@ -6,6 +6,13 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { sections } from '../scripts/llms.mjs'
 import { stripBadges } from '../scripts/markdown.mjs'
+import {
+  benchmarksDescription,
+  benchmarksPage,
+  benchmarksTitle,
+  comparisonMeta,
+  comparisonPage,
+} from './comparison.mjs'
 import { block, links, read, render, REPO, section } from './content.mjs'
 
 export const ORIGIN = 'https://nightlightmare.github.io'
@@ -71,7 +78,7 @@ function intro() {
  * listed (and so never linked).
  *
  * @type {{ path: string, title: string, description: string, nav?: string, card?: string,
- *   body: () => { markdown: string, html?: string } }[]}
+ *   body: (options: { sha: string, date: string }) => { markdown: string, html?: string } }[]}
  */
 export const pages = [
   {
@@ -97,6 +104,21 @@ export const pages = [
       const raw = parts.join('\n\n')
       return { markdown: links(raw, 'README.md') }
     },
+  },
+  {
+    path: 'comparison/',
+    nav: 'Comparison',
+    ...comparisonMeta(),
+    card: 'size, AbortSignal support, aborts while waiting, leaked listeners and composition against p-retry, p-limit, p-queue and the others, measured on every commit.',
+    body: ({ sha, date }) => ({ markdown: comparisonPage({ sha, date }) }),
+  },
+  {
+    path: 'benchmarks/',
+    nav: 'Benchmarks',
+    title: benchmarksTitle,
+    description: benchmarksDescription,
+    card: 'limiter throughput on 100 000 micro-tasks against p-limit, p-queue and bottleneck, with the method and every recorded run.',
+    body: () => ({ markdown: benchmarksPage({ base: BASE }) }),
   },
 ]
 
@@ -206,7 +228,7 @@ export function writePages(dir, options) {
   const input = {}
   const markdown = {}
   for (const page of pages) {
-    const body = page.body()
+    const body = page.body(options)
     const html = body.html ?? render(body.markdown)
     mkdirSync(`${dir}/${page.path}`, { recursive: true })
     writeFileSync(`${dir}/${page.path}index.html`, layout({ ...page, html }, options))

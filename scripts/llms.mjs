@@ -24,6 +24,31 @@ export const sitePages = [
     title: 'Docs site',
     note: "overview, the README's introduction and links to the API reference",
   },
+  {
+    path: 'comparison/',
+    title: 'Comparison',
+    note: 'size, AbortSignal support, aborts while waiting, leaked listeners and composition against p-retry, p-limit, p-queue and the others, measured on every commit',
+  },
+  {
+    path: 'benchmarks/',
+    title: 'Benchmarks',
+    note: 'limiter throughput on 100 000 micro-tasks against p-limit, p-queue and bottleneck, with the method and every recorded run',
+  },
+  {
+    path: 'migrate/',
+    title: 'Migrating from p-retry, p-limit, p-throttle and p-debounce',
+    note: 'the @promisepilot/migrate codemod with before/after examples from its tests, and the manual steps',
+  },
+  {
+    path: 'demos/stale-debounce/',
+    title: 'Stale debounce demo',
+    note: 'a timer-only debounce vs debounceAsync and latest against a slow search API',
+  },
+  {
+    path: 'demos/fetch/',
+    title: 'createFetch demo',
+    note: 'retries, Retry-After, hedging and the circuit breaker against an in-browser flaky server',
+  },
 ]
 
 /** Scoped packages, in the order llms-full.txt and the Packages list use. */

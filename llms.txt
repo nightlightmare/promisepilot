@@ -37,7 +37,7 @@ Install with `npm i promisepilot`. Import from `promisepilot` or from a subpath 
 - [Observability](https://github.com/nightlightmare/promisepilot#observability): Wrap a primitive or an instance with an **observer** from `promisepilot/observe` and use the result instead: it has the same signature (or is a drop-in instance) and emits events.
 - [Timeouts that actually cancel](https://github.com/nightlightmare/promisepilot#timeouts-that-actually-cancel): The function gets a signal that aborts on timeout, so the request is really cancelled.
 - [Testing your code](https://github.com/nightlightmare/promisepilot#testing-your-code): Every function that waits takes a `clock` option.
-- [Migrating](https://github.com/nightlightmare/promisepilot#migrating): [`@promisepilot/migrate`](https://github.com/nightlightmare/promisepilot/tree/main/packages/migrate#readme) is a codemod (on jscodeshift) that rewrites `p-retry`, `p-limit`, `p-throttle` and `p-debounce` code to promisepilot.
+- [Migrating](https://github.com/nightlightmare/promisepilot#migrating): Before/after examples from the codemod's tests: [migration guide](https://nightlightmare.github.io/promisepilot/migrate/).
 - [Comparison](https://github.com/nightlightmare/promisepilot#comparison): How promisepilot and the libraries it replaces handle size, cancellation, listener leaks and composition, measured by a script in this repository on every CI run (ADR 42).
 - [Benchmarks](https://github.com/nightlightmare/promisepilot#benchmarks): On 100 000 micro-tasks the limiter is as fast as `p-limit` and 2–4× faster than `p-queue`; `bottleneck` took 3–4 ms per task in the same run (300–410 s per 100 000), about 1 000× the limiter's time.
 
@@ -51,6 +51,11 @@ Install with `npm i promisepilot`. Import from `promisepilot` or from a subpath 
 ## Optional
 
 - [Docs site](https://nightlightmare.github.io/promisepilot/): overview, the README's introduction and links to the API reference
+- [Comparison](https://nightlightmare.github.io/promisepilot/comparison/): size, AbortSignal support, aborts while waiting, leaked listeners and composition against p-retry, p-limit, p-queue and the others, measured on every commit
+- [Benchmarks](https://nightlightmare.github.io/promisepilot/benchmarks/): limiter throughput on 100 000 micro-tasks against p-limit, p-queue and bottleneck, with the method and every recorded run
+- [Migrating from p-retry, p-limit, p-throttle and p-debounce](https://nightlightmare.github.io/promisepilot/migrate/): the @promisepilot/migrate codemod with before/after examples from its tests, and the manual steps
+- [Stale debounce demo](https://nightlightmare.github.io/promisepilot/demos/stale-debounce/): a timer-only debounce vs debounceAsync and latest against a slow search API
+- [createFetch demo](https://nightlightmare.github.io/promisepilot/demos/fetch/): retries, Retry-After, hedging and the circuit breaker against an in-browser flaky server
 - [All READMEs in one file, on the site](https://nightlightmare.github.io/promisepilot/llms-full.txt): the same file as below, served from the docs site
 - [All READMEs in one file](https://github.com/nightlightmare/promisepilot/blob/main/llms-full.txt): the README above without badges, then every scoped package's README
 - [Changelog](https://github.com/nightlightmare/promisepilot/blob/main/packages/promisepilot/CHANGELOG.md): release history of the core

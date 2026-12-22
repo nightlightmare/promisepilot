@@ -34,7 +34,7 @@ for (const [tab, texts] of expected) {
       timeout: 40_000,
     })
     const log = page.locator('#demo-log')
-    for (const text of texts) await expect(log).toContainText(text)
+    await Promise.all(texts.map((text) => expect(log).toContainText(text)))
     const done = Number(await page.locator('#summary-succeeded').textContent())
     const failed = Number(await page.locator('#summary-failed').textContent())
     expect(done + failed).toBe(20)

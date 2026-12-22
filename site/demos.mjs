@@ -131,6 +131,10 @@ const range = (id, label, max, step) => `<label for="${id}">${label}</label>
       <input id="${id}" type="range" min="0" max="${max}" step="${step}" value="0" />
       <output for="${id}" id="${id}-value">0 %</output>`
 
+/** A scenario's explanation: its section of site/content/fetch.md without the heading. */
+const explain = (s) =>
+  section('site/content/fetch.md', s.label).split('\n').slice(1).join('\n').trim()
+
 export const fetchDemo = {
   path: 'demos/fetch/',
   nav: 'Fetch demo',
@@ -142,8 +146,6 @@ export const fetchDemo = {
   body() {
     const content = read('site/content/fetch.md')
     const intro = content.slice(0, content.indexOf('\n## ')).trim()
-    const explain = (s) =>
-      section('site/content/fetch.md', s.label).split('\n').slice(1).join('\n').trim()
     const api = ['promisepilot/fetch', 'promisepilot/hedge', 'promisepilot/breaker']
       .map((name) => `[\`${name}\`](#${anchor(`\`${name}\``)})`)
       .join(', ')

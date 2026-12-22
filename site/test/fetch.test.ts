@@ -50,23 +50,25 @@ async function settle<T>(clock: ManualClock, promise: Promise<T>) {
   return result
 }
 
+/** When five requests in a row are answered by a server with `seed`. */
+async function answerTimes(seed: number) {
+  const { clock, server } = harness(() => () => Promise.reject(new Error('unused')), {}, seed)
+  const times: number[] = []
+  for (let i = 0; i < 5; i++) {
+    const res = server.fetch('https://x.test/')
+    // oxlint-disable-next-line no-await-in-loop
+    await clock.runAll()
+    // oxlint-disable-next-line no-await-in-loop
+    expect((await res).status).toBe(200)
+    times.push(clock.now())
+  }
+  return times
+}
+
 describe('the flaky server', () => {
   it('answers 200 after a latency, deterministically for a seed', async () => {
-    const run = async (seed: number) => {
-      const { clock, server } = harness(() => () => Promise.reject(new Error('unused')), {}, seed)
-      const times: number[] = []
-      for (let i = 0; i < 5; i++) {
-        const res = server.fetch('https://x.test/')
-        // oxlint-disable-next-line no-await-in-loop
-        await clock.runAll()
-        // oxlint-disable-next-line no-await-in-loop
-        expect((await res).status).toBe(200)
-        times.push(clock.now())
-      }
-      return times
-    }
-    expect(await run(7)).toEqual(await run(7))
-    expect(await run(7)).not.toEqual(await run(8))
+    expect(await answerTimes(7)).toEqual(await answerTimes(7))
+    expect(await answerTimes(7)).not.toEqual(await answerTimes(8))
   })
 
   it('fails with the status and Retry-After it is set to, or with a TypeError', async () => {
@@ -284,10 +286,12 @@ describe('a run', () => {
   })
 })
 
+/** `describeEvent` of an event of operation 3. */
+const e = (type: PilotEvent['type'], attributes: PilotEvent['attributes'], error?: unknown) =>
+  describeEvent({ type, id: 3, time: 0, attributes, ...(error !== undefined && { error }) })
+
 describe('the log', () => {
   it('describes events and errors', () => {
-    const e = (type: PilotEvent['type'], attributes: PilotEvent['attributes'], error?: unknown) =>
-      describeEvent({ type, id: 3, time: 0, attributes, ...(error !== undefined && { error }) })
     expect(e('start', { 'promisepilot.source': 'fetch' })).toBe('#3 fetch start')
     expect(
       e('start', { 'promisepilot.source': 'breaker', 'promisepilot.breaker.state': 'open' }),

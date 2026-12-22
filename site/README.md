@@ -60,9 +60,9 @@ release).
 
 ## Adding a page
 
-1. Add an entry to `pages` in `pages.mjs`: `path` (below `/promisepilot/`, ending in `/`),
+1. Add an entry to `registry()` in `pages.mjs`: `path` (below `/promisepilot/`, ending in `/`),
    `title` (also the page's `# heading`), `description`, `nav` (the header label, one of Home,
-   Demos, Comparison, Benchmarks, Migrate) and `card` (one line for the home page's list), and a
+   Demos, Comparison, Benchmarks, Migrate, Articles) and `card` (one line for the home page's list), and a
    `body()` that returns `{ markdown }` (rendered with `render()`, also published as `index.md`) or
    `{ markdown, html }` when the page needs its own HTML (a demo).
 2. Build the Markdown from `section()` and `block()` where the text exists in the repository; put
@@ -74,6 +74,41 @@ release).
    `## Optional`) and link it from its README section. `site/test/links.test.mjs` fails on any
    `https://nightlightmare.github.io/promisepilot/` URL in `README.md`, `llms.txt` or the core's
    `package.json` that the site does not build.
+
+## Adding an article
+
+Articles are written by hand; the site only renders them (`articles.mjs`, docs/design/promo.md
+Q14). The repository ships none, and while `site/content/articles/` has no `.md` file there is no
+`/articles/` page, nav entry or home page section.
+
+1. Create `site/content/articles/<slug>.md`. The file name is the URL, `/articles/<slug>/`:
+   lowercase letters, digits and `-`.
+2. Start it with front matter, `key: value` lines between `---` fences (no YAML: one line per key,
+   optional surrounding quotes):
+
+   ```md
+   ---
+   title: The page title, also its heading
+   description: One or two sentences for search results and link previews.
+   date: 2027-01-15
+   updated: 2027-02-01
+   ---
+   ```
+
+   `title`, `description` and `date` (YYYY-MM-DD) are required, `updated` is optional. Any other
+   key, an impossible date or an `updated` before `date` fails the build.
+
+3. Write the body in Markdown from `##` down (the title is the page's only `#`). Links are checked
+   like the rest of the site; a relative repository link is relative to the article's file.
+4. Run `pnpm site:build && pnpm site:test && pnpm site:e2e`.
+
+The article gets `<link rel="canonical">` to its own URL, a `<time>` with its dates, an `index.md`
+twin and a `sitemap.xml` entry (`lastmod` is `updated`, else `date`). `/articles/` lists every
+article newest first; the home page shows the latest three.
+
+When you cross-post an article (dev.to, Medium, Hashnode, …), set the copy's canonical URL to the
+site page, `https://nightlightmare.github.io/promisepilot/articles/<slug>/`, so search engines
+credit the original.
 
 No analytics, cookies, web fonts or third-party requests: the CSP in `pages.mjs` is
 `default-src 'self'`, with inline styles allowed for shiki's colours only.

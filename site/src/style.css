@@ -242,3 +242,8 @@ footer h2 {
   margin: 0.5rem 0 0.25rem;
   font-weight: 600;
 }
+
+.dated {
+  color: var(--muted);
+  font-size: 0.9em;
+}

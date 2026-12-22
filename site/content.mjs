@@ -113,6 +113,8 @@ export function render(markdown) {
         return highlighter.codeToHtml(text, {
           lang: language,
           themes: { light: 'github-light', dark: 'github-dark-default' },
+          // github-light's orange (parameters) is 3.5:1 on white; Primer's #bc4c00 passes AA.
+          colorReplacements: { 'github-light': { '#e36209': '#bc4c00' } },
         })
       },
       table({ header, rows }) {

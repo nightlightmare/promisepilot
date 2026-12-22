@@ -221,3 +221,24 @@ footer h2 {
     scroll-behavior: auto !important;
   }
 }
+
+/* Before/after code side by side on the migration page, stacked on narrow screens. */
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: 0 1rem;
+}
+
+.pair > div {
+  min-width: 0;
+}
+
+.pair pre {
+  margin-top: 0;
+  font-size: 0.8rem;
+}
+
+.pair .label {
+  margin: 0.5rem 0 0.25rem;
+  font-weight: 600;
+}

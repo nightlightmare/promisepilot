@@ -138,6 +138,12 @@ describe('render', () => {
     expect(tables[2]).toContain('<caption><code>AbortSignal</code> support, table 2</caption>')
   })
 
+  it("replaces github-light's low-contrast orange", () => {
+    const html = render('```ts\nfunction f(a: number) {}\n```').toLowerCase()
+    expect(html).not.toContain('#e36209')
+    expect(html).toContain('#bc4c00')
+  })
+
   it('renders code in an unknown language as plain text', () => {
     expect(render('```brainfuck\n+++\n```')).toContain('+++')
   })

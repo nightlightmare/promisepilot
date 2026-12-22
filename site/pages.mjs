@@ -14,6 +14,7 @@ import {
   comparisonPage,
 } from './comparison.mjs'
 import { block, links, read, render, REPO, section } from './content.mjs'
+import { migrateDescription, migratePage, migrateTitle } from './migrate.mjs'
 
 export const ORIGIN = 'https://nightlightmare.github.io'
 export const BASE = '/promisepilot/'
@@ -119,6 +120,14 @@ export const pages = [
     description: benchmarksDescription,
     card: 'limiter throughput on 100 000 micro-tasks against p-limit, p-queue and bottleneck, with the method and every recorded run.',
     body: () => ({ markdown: benchmarksPage({ base: BASE }) }),
+  },
+  {
+    path: 'migrate/',
+    nav: 'Migrate',
+    title: migrateTitle,
+    description: migrateDescription,
+    card: 'run the @promisepilot/migrate codemod, see before/after examples from its tests, and the manual steps for p-queue, p-map, p-timeout and delay.',
+    body: () => migratePage(),
   },
 ]
 
